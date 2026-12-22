@@ -544,7 +544,7 @@ public class Main extends Script {
         }
         // isTradeable() means player-to-player: a 2/3 cake passes it but the GE won't take it.
         // RuneLite's prices come from GE data, so an item with no price isn't sold on the GE.
-        int price = itemManager.getItemPrice(id);
+        long price = itemManager.getItemPrice(id);
         if (price <= 0) {
             if (noGePrice.add(id)) {
                 say("Leaving {} in the bank: tradeable, but has no GE price (not sold on the GE)", comp.getName());

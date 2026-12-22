@@ -136,6 +136,27 @@ public class Decanter {
             lastChangeTick = tick;
         }
 
+        // Bob's dose choice is a "which one?" box (the skill-multi interface), not a chat dialogue.
+        if (api.widgets.isSkillMultiOpen()) {
+            sawDialogue = true;
+            List<String> options = multiOptions();
+            String screen = "choice box options=" + options;
+            if (!screen.equals(lastScreen)) {
+                lastScreen = screen;
+                log.accept("Decant " + screen);
+            }
+            if (tick - lastClickTick >= 2) {
+                String four = options.stream().filter(o -> o.contains("4")).findFirst().orElse(null);
+                boolean sent = four != null && api.widgets.make(four);
+                if (!sent) {
+                    api.keyboard.type(step == Step.BOB ? "4" : "1"); // the box's number-key shortcut
+                }
+                log.accept("Chose " + (sent ? "'" + four + "'" : "key " + (step == Step.BOB ? "4" : "1")));
+                lastClickTick = tick;
+            }
+            return;
+        }
+
         if (api.dialogue.isOpen()) {
             sawDialogue = true;
             logScreen();
@@ -182,6 +203,21 @@ public class Decanter {
         lastChangeTick = tick;
         sawDialogue = false;
         invBefore = inventoryKey();
+    }
+
+    /** The names of the skill-multi box's choices (interface 270), e.g. "4 dose". */
+    private List<String> multiOptions() {
+        List<String> names = new java.util.ArrayList<>();
+        for (net.runelite.api.widgets.Widget w : api.widgets.query().group(270).visible().list()) {
+            String n = w.getName();
+            if (n != null && !n.isBlank() && w.getActions() != null) {
+                String clean = n.replaceAll("<[^>]*>", "").trim();
+                if (!clean.isEmpty() && !names.contains(clean)) {
+                    names.add(clean);
+                }
+            }
+        }
+        return names;
     }
 
     private void logScreen() {

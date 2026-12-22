@@ -171,12 +171,12 @@ public class Decanter {
                 log.accept("Decant " + screen);
             }
             if (tick - lastClickTick >= 2) {
-                String four = options.stream().filter(o -> o.contains("4")).findFirst().orElse(null);
-                boolean sent = four != null && api.widgets.make(four);
+                String fourOption = options.stream().filter(o -> o.contains("4")).findFirst().orElse(null);
+                boolean sent = fourOption != null && api.widgets.make(fourOption);
                 if (!sent) {
                     api.keyboard.type(step == Step.BOB ? "4" : "1"); // the box's number-key shortcut
                 }
-                log.accept("Chose " + (sent ? "'" + four + "'" : "key " + (step == Step.BOB ? "4" : "1")));
+                log.accept("Chose " + (sent ? "'" + fourOption + "'" : "key " + (step == Step.BOB ? "4" : "1")));
                 lastClickTick = tick;
             }
             return;

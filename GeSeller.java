@@ -276,7 +276,7 @@ public class GeSeller {
         }
         for (Widget w : descendants(setup)) {
             String t = w.getText();
-            if (t != null && t.matches("[\\d,]+ coins")) {
+            if (t != null && t.matches("[\\d,]+ coins?")) { // "1 coin", "1,234 coins"
                 return Integer.parseInt(t.replaceAll("[^\\d]", ""));
             }
         }

@@ -52,6 +52,8 @@ public class Main extends Script {
     private final Set<Integer> skipped = new HashSet<>();
     private final Map<Integer, Integer> sellAttempts = new HashMap<>();
     private final Map<Integer, Integer> withdrawFails = new HashMap<>();
+    /** Items already logged as having no GE price. */
+    private final Set<Integer> noGePrice = new HashSet<>();
     /** Unnoted id -> tick a withdraw was sent, until it shows in the inventory. */
     private final Map<Integer, Integer> withdrawing = new HashMap<>();
     /** GE slot -> tick its current sell offer was first seen. */
@@ -540,6 +542,15 @@ public class Main extends Script {
         if (!comp.isTradeable()) {
             return false;
         }
+        // isTradeable() means player-to-player: a 2/3 cake passes it but the GE won't take it.
+        // RuneLite's prices come from GE data, so an item with no price isn't sold on the GE.
+        int price = itemManager.getItemPrice(id);
+        if (price <= 0) {
+            if (noGePrice.add(id)) {
+                say("Leaving {} in the bank: tradeable, but has no GE price (not sold on the GE)", comp.getName());
+            }
+            return false;
+        }
         // Members items are tried on free worlds too: the GE often takes them. One it refuses
         // fails twice and is skipped (failSale).
         String itemName = comp.getName();
@@ -553,7 +564,7 @@ public class Main extends Script {
             return false;
         }
         int maxValue = config.maxValue();
-        return maxValue <= 0 || itemManager.getItemPrice(id) <= maxValue;
+        return maxValue <= 0 || price <= maxValue;
     }
 
     private boolean isKept(String itemName) {

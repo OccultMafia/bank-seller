@@ -3,6 +3,7 @@ import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.WorldType;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.game.ItemManager;
@@ -57,6 +58,8 @@ public class Main extends Script {
     private final Map<Integer, Integer> pendingSales = new HashMap<>();
     /** Items already logged as having no GE price. */
     private final Set<Integer> noGePrice = new HashSet<>();
+    /** Members items logged as tried despite the free world's untradeable flag. */
+    private final Set<Integer> membersTried = new HashSet<>();
     /** Unnoted id -> tick a withdraw was sent, until it shows in the inventory. */
     private final Map<Integer, Integer> withdrawing = new HashMap<>();
     /** GE slot -> tick its current sell offer was first seen. */
@@ -606,8 +609,15 @@ public class Main extends Script {
             return false;
         }
         ItemComposition comp = itemManager.getItemComposition(id);
-        if (!comp.isTradeable()) {
+        // On a free world the client strips members items' definitions, tradeable flag included,
+        // so for those the GE price below is the test. A members item the GE still refuses fails
+        // twice and is skipped (failSale).
+        boolean membersOnF2p = comp.isMembers() && !client.getWorldType().contains(WorldType.MEMBERS);
+        if (!comp.isTradeable() && !membersOnF2p) {
             return false;
+        }
+        if (membersOnF2p && !comp.isTradeable() && membersTried.add(id)) {
+            say("{} is a members item (flagged untradeable on this free world); trying it on the GE", comp.getName());
         }
         // isTradeable() means player-to-player: a 2/3 cake passes it but the GE won't take it.
         // RuneLite's prices come from GE data, so an item with no price isn't sold on the GE.

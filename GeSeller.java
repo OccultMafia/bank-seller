@@ -32,6 +32,7 @@ public class GeSeller {
     private boolean usable = true;
     private boolean percentReady;   // the button is known to say -99%
     private boolean layoutLogged;
+    private int customiseTries;
     private String lastLayout = "";
 
     private String itemName;
@@ -117,6 +118,8 @@ public class GeSeller {
                 if (shown == PERCENT) {
                     percentReady = true;
                     go(Step.PERCENT, tick);
+                } else if (++customiseTries > 2) {
+                    return giveUp("the -X% button still shows -" + shown + "% after customising (game cap?)");
                 } else {
                     log.accept("Price button shows -" + shown + "%, customising it to -" + PERCENT + "%");
                     go(Step.CUSTOMISE, tick);

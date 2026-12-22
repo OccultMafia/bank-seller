@@ -720,7 +720,7 @@ public class Main extends Script {
 
     /** On a free world the client names members items "X (Members)"; the GE and bank use "X". */
     static String cleanName(String name) {
-        return name == null ? null : name.replaceAll("\s*\(Members\)$", "");
+        return name == null ? null : name.replaceAll("\\s*\\(Members\\)$", "");
     }
 
     private String describe(Set<Integer> ids) {

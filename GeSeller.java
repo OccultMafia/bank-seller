@@ -188,10 +188,13 @@ public class GeSeller {
                     api.widgets.interact(button, firstAction(button));
                     return true;
                 }
-                if (offerPrice() != priceBefore) {
+                // A cheap item can already sit at the 1 coin minimum: -99% can't lower it further.
+                if (offerPrice() != priceBefore || offerPrice() == 1) {
                     go(Step.CONFIRM, tick);
                 } else if (waited > STEP_TIMEOUT_TICKS) {
-                    return giveUp("clicking -" + PERCENT + "% didn't change the price");
+                    // One item's price not moving doesn't mean the button is broken: fail this sale
+                    // only (it counts as a try) and keep the -99% route for the rest.
+                    return fail("clicking -" + PERCENT + "% didn't change the price (" + priceBefore + " coins)");
                 }
                 return true;
             }

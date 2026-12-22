@@ -234,12 +234,15 @@ public class Main extends Script {
                 depositedJunk = true;
             }
             expireWithdraws(tick, carried);
-            int wanted = Math.min(freeGe, carried.size() + api.inventory.emptySlots());
+            // Fill the inventory with notes; they're sold one by one as GE slots free up. Keep a slot
+            // empty for collecting coins and cancelled offers to the inventory (full bank).
+            int reserve = api.inventory.contains(COINS) ? 0 : 1;
+            boolean room = api.inventory.emptySlots() > reserve;
             // With worn sellables to take off, keep inventory slots free for them: sell those first.
             boolean wornFirst = wornBlocked && wornSellable() != null && api.inventory.emptySlots() > 0;
-            if (!wornFirst && carried.size() + withdrawing.size() < wanted) {
+            if (!wornFirst && room) {
                 Integer next = nextBankCandidate(carried);
-                if (next != null && api.inventory.emptySlots() > 0 && withdrawing.isEmpty()) {
+                if (next != null && withdrawing.isEmpty()) {
                     // withdrawAll(true, ..) alone has handed over unnoted items: switch the bank's
                     // Note mode on first, so each item takes one slot.
                     if (!api.bank.isNoting()) {
@@ -266,7 +269,7 @@ public class Main extends Script {
                 finish();
                 return;
             }
-            if (carried.isEmpty() && activeOffers() == 0 && api.inventory.emptySlots() == 0) {
+            if (carried.isEmpty() && activeOffers() == 0 && !room) {
                 say("Bank and inventory are both full of items that can't be sold or banked; "
                         + "free a bank slot or an inventory slot and start again");
                 setStatus("Stuck: bank and inventory full");

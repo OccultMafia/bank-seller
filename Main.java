@@ -40,7 +40,8 @@ public class Main extends Script {
     private static final int GE_RADIUS = 15;
     private static final int SELL_VERIFY_TICKS = 8;  // ticks after a sell queue ends to see its offer
     private static final int SELL_QUEUE_MAX_TICKS = 60;
-    private static final int WITHDRAW_TIMEOUT_TICKS = 6;
+    private static final int WITHDRAW_TIMEOUT_TICKS = 10; // clicks queue behind each other
+    private static final int MAX_WITHDRAW_ATTEMPTS = 2;
     private static final int MAX_SELL_ATTEMPTS = 2;
     private static final int COLLECT_RETRY_TICKS = 3;
 
@@ -50,6 +51,7 @@ public class Main extends Script {
     /** Unnoted ids this session gave up on (sale refused, stuck, withdraw failed). */
     private final Set<Integer> skipped = new HashSet<>();
     private final Map<Integer, Integer> sellAttempts = new HashMap<>();
+    private final Map<Integer, Integer> withdrawFails = new HashMap<>();
     /** Unnoted id -> tick a withdraw was sent, until it shows in the inventory. */
     private final Map<Integer, Integer> withdrawing = new HashMap<>();
     /** GE slot -> tick its current sell offer was first seen. */
@@ -235,7 +237,7 @@ public class Main extends Script {
             boolean wornFirst = wornBlocked && wornSellable() != null && api.inventory.emptySlots() > 0;
             if (!wornFirst && carried.size() + withdrawing.size() < wanted) {
                 Integer next = nextBankCandidate(carried);
-                if (next != null && api.inventory.emptySlots() > 0) {
+                if (next != null && api.inventory.emptySlots() > 0 && withdrawing.isEmpty()) {
                     // withdrawAll(true, ..) alone has handed over unnoted items: switch the bank's
                     // Note mode on first, so each item takes one slot.
                     if (!api.bank.isNoting()) {
@@ -441,7 +443,13 @@ public class Main extends Script {
                     say("Withdraw of {} didn't fit (inventory full), retrying later", name(e.getKey()));
                     return true;
                 }
-                say("Withdraw of {} didn't arrive, skipping it", name(e.getKey()));
+                int fails = withdrawFails.merge(e.getKey(), 1, Integer::sum);
+                if (fails < MAX_WITHDRAW_ATTEMPTS) {
+                    // A lone lost click: try the item again before giving up on it.
+                    say("Withdraw of {} didn't arrive, retrying", name(e.getKey()));
+                    return true;
+                }
+                say("Withdraw of {} didn't arrive after {} tries, skipping it", name(e.getKey()), fails);
                 skipped.add(e.getKey());
                 bridge.incident("withdraw_failed", "Noted withdraw of " + name(e.getKey())
                         + " never reached the inventory; skipped", Map.of("itemId", e.getKey()));

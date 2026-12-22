@@ -3,12 +3,12 @@ import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.WorldType;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.game.ItemManager;
 import org.pureapps.api.GrandExchange;
 import org.pureapps.api.models.BankItem;
+import org.pureapps.api.models.EquippedItem;
 import org.pureapps.api.data.BankLocation;
 import org.pureapps.api.scripts.Script;
 import org.pureapps.api.scripts.ScriptManifest;
@@ -55,7 +55,9 @@ public class Main extends Script {
     private WorldPoint geTile;
     private boolean walkSent;
     private boolean bankChecked;     // bank was opened and read this session
-    private boolean depositedJunk;   // the per-visit deposit of non-sellables is done
+    private boolean depositedJunk;   // the per-visit deposit pass is done
+    private boolean wornBlocked;     // last bank visit had no room for the worn items
+    private int lastEquipDepositTick = -100;
     private int pendingSaleId = -1;  // unnoted id of the last sellAll submitted
     private int pendingSaleTick;
     private boolean sawSellQueue;
@@ -151,17 +153,37 @@ public class Main extends Script {
         if (api.bank.isOpen()) {
             bankChecked = true;
             if (!depositedJunk) {
-                int junk = carriedJunk();
-                if (junk != -1) {
-                    status("Depositing " + name(junk));
-                    api.bank.depositAll(junk);
+                // Bank whatever there is room for; sellables get sold from the bank afterwards.
+                // Items without room stay carried: sellables are sold from the inventory, the rest
+                // wait for a later visit once selling has freed bank slots.
+                int dep = carriedDepositable();
+                if (dep != -1) {
+                    status("Depositing " + name(dep));
+                    api.bank.depositAll(dep);
                     return;
+                }
+                List<Integer> worn = wornIds();
+                if (!worn.isEmpty() && worn.stream().allMatch(api.bank::canDeposit)) {
+                    wornBlocked = false;
+                    if (tick - lastEquipDepositTick >= 3) {
+                        log("Depositing worn items");
+                        status("Depositing worn items");
+                        api.bank.depositEquipment();
+                        lastEquipDepositTick = tick;
+                    }
+                    return;
+                }
+                wornBlocked = !worn.isEmpty();
+                if (wornBlocked) {
+                    log("Bank has no room for every worn item; selling the tradeable ones off the body first");
                 }
                 depositedJunk = true;
             }
             expireWithdraws(tick, carried);
             int wanted = Math.min(freeGe, carried.size() + api.inventory.emptySlots());
-            if (carried.size() + withdrawing.size() < wanted) {
+            // With worn sellables to take off, keep inventory slots free for them: sell those first.
+            boolean wornFirst = wornBlocked && wornSellable() != null && api.inventory.emptySlots() > 0;
+            if (!wornFirst && carried.size() + withdrawing.size() < wanted) {
                 Integer next = nextBankCandidate(carried);
                 if (next != null) {
                     log("Withdrawing {} x{} as notes", name(next), api.bank.cached().withId(next).quantity());
@@ -179,13 +201,42 @@ public class Main extends Script {
                 status("Waiting for withdraws");
                 return;
             }
-            if (carried.isEmpty() && activeOffers() == 0 && nextBankCandidate(carried) == null) {
+            if (carried.isEmpty() && !wornFirst && activeOffers() == 0 && nextBankCandidate(carried) == null) {
                 finish();
+                return;
+            }
+            if (carried.isEmpty() && activeOffers() == 0 && api.inventory.emptySlots() == 0) {
+                log("Bank and inventory are both full of items that can't be sold or banked; "
+                        + "free a bank slot or an inventory slot and start again");
+                status("Stuck: bank and inventory full");
+                api.bank.close();
+                stop();
                 return;
             }
             status("Closing bank");
             api.bank.close();
             return;
+        }
+
+        // ---- First visit: bank the inventory and worn items before selling anything ----
+        if (!bankChecked) {
+            openBank();
+            return;
+        }
+
+        // ---- Bank had no room for worn items: take tradeable ones off to sell them ----
+        if (wornBlocked && api.inventory.emptySlots() > 0) {
+            EquippedItem piece = wornSellable();
+            if (piece != null) {
+                if (api.ge.isOpen()) {
+                    api.ge.close();
+                    return;
+                }
+                log("Taking off {} to sell it", name(piece.getId()));
+                status("Removing " + name(piece.getId()));
+                api.equipment.unequip(piece.getSlot());
+                return;
+            }
         }
 
         // ---- Sell what we carry ----
@@ -364,8 +415,8 @@ public class Main extends Script {
         return new ArrayList<>(ids);
     }
 
-    /** A carried item id (as held, noted or not) that we won't sell, or -1. */
-    private int carriedJunk() {
+    /** A carried item id (as held, noted or not) the bank has room for, or -1. */
+    private int carriedDepositable() {
         ItemContainer inv = client.getItemContainer(InventoryID.INV);
         if (inv == null) {
             return -1;
@@ -374,11 +425,31 @@ public class Main extends Script {
             if (item.getId() <= 0 || item.getQuantity() <= 0) {
                 continue;
             }
-            if (!isSellable(itemManager.canonicalize(item.getId())) && !api.bank.isUnbankable(item.getId())) {
+            if (!api.bank.isUnbankable(item.getId()) && api.bank.canDeposit(item.getId())) {
                 return item.getId();
             }
         }
         return -1;
+    }
+
+    private List<Integer> wornIds() {
+        List<Integer> ids = new ArrayList<>();
+        for (EquippedItem piece : api.equipment.items().list()) {
+            if (piece.getId() > 0) {
+                ids.add(piece.getId());
+            }
+        }
+        return ids;
+    }
+
+    /** A worn item that should be sold, or null. */
+    private EquippedItem wornSellable() {
+        for (EquippedItem piece : api.equipment.items().list()) {
+            if (piece.getId() > 0 && isSellable(itemManager.canonicalize(piece.getId()))) {
+                return piece;
+            }
+        }
+        return null;
     }
 
     /** Whether an unnoted item id should be sold: tradeable, sellable here, not kept by the settings. */
@@ -390,9 +461,8 @@ public class Main extends Script {
         if (!comp.isTradeable()) {
             return false;
         }
-        if (comp.isMembers() && !client.getWorldType().contains(WorldType.MEMBERS)) {
-            return false;
-        }
+        // Members items are tried on free worlds too: the GE often takes them. One it refuses
+        // fails twice and is skipped (failSale).
         String itemName = comp.getName();
         if (itemName == null || itemName.isEmpty() || "null".equalsIgnoreCase(itemName)) {
             return false;

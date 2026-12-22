@@ -166,8 +166,11 @@ public class Main extends Script {
                 if (next != null) {
                     log("Withdrawing {} x{} as notes", name(next), api.bank.cached().withId(next).quantity());
                     status("Withdrawing " + name(next));
-                    if (api.bank.withdrawAll(true, next)) {
-                        withdrawing.put(next, tick);
+                    boolean sent = api.bank.withdrawAll(true, next);
+                    // Track it either way: a withdraw that keeps failing times out and is skipped.
+                    withdrawing.put(next, tick);
+                    if (!sent) {
+                        log("Withdraw of {} wasn't sent", name(next));
                     }
                     return;
                 }

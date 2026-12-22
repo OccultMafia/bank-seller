@@ -230,9 +230,6 @@ public class Main extends Script {
                 GrandExchangeOffer offer = client.getGrandExchangeOffers()[stuck];
                 say("Offer for {} in slot {} hasn't sold after {} min, aborting and skipping it",
                         name(offer.getItemId()), stuck, config.stuckMinutes());
-                bridge.incident("offer_stuck", "Offer for " + name(offer.getItemId())
-                        + " didn't fill in " + config.stuckMinutes() + " min; aborted",
-                        Map.of("slot", stuck, "itemId", offer.getItemId()));
                 skipped.add(offer.getItemId());
                 api.ge.abort(stuck);
                 offerSeen.remove(stuck);

@@ -70,6 +70,10 @@ public class Main extends Script {
 
     private ClaudeBridge bridge;
     private GeSeller geSeller;
+    private Decanter decanter;
+    private boolean decanterWasActive;
+    /** Items already taken to a decanter (or found not to need it): sold as they are now. */
+    private final Set<Integer> decantDone = new HashSet<>();
     private boolean layoutReported;
     private String step = "start";
     private WorldPoint geTile;
@@ -93,6 +97,7 @@ public class Main extends Script {
     public void onStart() {
         geTile = BankLocation.GRAND_EXCHANGE.getWorldPoint();
         geSeller = new GeSeller(api, client, line -> say("{}", line));
+        decanter = new Decanter(api, client, itemManager, line -> say("{}", line));
         // Offers at 1gp normally fill in seconds; 10 minutes without progress means we're stuck.
         bridge = new ClaudeBridge("bank-seller", client, this::log)
                 .noProgressTicks(1000)
@@ -340,6 +345,33 @@ public class Main extends Script {
             return;
         }
 
+        // ---- Decant partly used potions and jewellery before selling them ----
+        if (decanter.active()) {
+            decanterWasActive = true;
+            if (api.ge.isOpen()) {
+                api.ge.close();
+                return;
+            }
+            setStatus("Decanting");
+            decanter.tick(tick);
+            bridge.progress();
+            return;
+        }
+        if (decanterWasActive) {
+            decanterWasActive = false;
+            markDecanted(); // leftovers (a stray 1-dose) are sold as they are
+        }
+        if (carriedNeedsDecant()) {
+            if (api.ge.isOpen()) {
+                api.ge.close();
+                return;
+            }
+            if (!decanter.start(tick)) {
+                markDecanted();
+            }
+            return;
+        }
+
         // ---- Bank had no room for worn items: take tradeable ones off to sell them ----
         if (wornBlocked && api.inventory.emptySlots() > 0) {
             EquippedItem piece = wornSellable();
@@ -412,6 +444,9 @@ public class Main extends Script {
         api.actions.cancel(GrandExchange.SELL_QUEUE);
         if (geSeller != null) {
             geSeller.cancel();
+        }
+        if (decanter != null) {
+            decanter.cancel();
         }
         say("Stopped. Offers placed: {}, items skipped: {}", sold, skipped.size());
         if (bridge != null) {
@@ -547,21 +582,47 @@ public class Main extends Script {
         });
     }
 
-    /** The next bank item to withdraw for selling, or null. */
-    private Integer nextBankCandidate(List<Integer> carried) {
-        for (BankItem item : api.bank.cached().list()) {
-            if (item.getQuantity() <= 0) {
-                continue; // placeholder
-            }
-            int id = itemManager.canonicalize(item.getId());
-            if (carried.contains(id) || withdrawing.containsKey(id)) {
-                continue;
-            }
-            if (isSellable(id)) {
-                return id;
+    /** Carried items that still need a decanter. */
+    private boolean carriedNeedsDecant() {
+        for (int id : carriedSellables()) {
+            if (needsDecant(id)) {
+                return true;
             }
         }
-        return null;
+        return false;
+    }
+
+    private boolean needsDecant(int id) {
+        return !decantDone.contains(id) && decanter.isCandidate(id);
+    }
+
+    private void markDecanted() {
+        for (int id : carriedSellables()) {
+            if (decanter.isCandidate(id)) {
+                decantDone.add(id);
+            }
+        }
+    }
+
+    /** The next bank item to withdraw for selling (items to decant first), or null. */
+    private Integer nextBankCandidate(List<Integer> carried) {
+        Integer plain = null;
+        for (BankItem item : api.bank.cached().list()) {
+            if (item.getQuantity() <= 0) {
+                continue;
+            }
+            int id = itemManager.canonicalize(item.getId());
+            if (carried.contains(id) || withdrawing.containsKey(id) || !isSellable(id)) {
+                continue;
+            }
+            if (needsDecant(id)) {
+                return id;
+            }
+            if (plain == null) {
+                plain = id;
+            }
+        }
+        return plain;
     }
 
     /** Unnoted ids of sellable items carried, in inventory order, each once. */

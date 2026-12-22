@@ -1,4 +1,7 @@
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.GrandExchangeOffer;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.client.eventbus.Subscribe;
 import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
@@ -397,6 +400,13 @@ public class Main extends Script {
         }
         // Bank holds nothing sellable and no offers are up: one last bank visit deposits leftovers.
         openBank();
+    }
+
+    @Subscribe
+    public void onChatMessage(ChatMessage event) {
+        if (geSeller != null && event.getType() == ChatMessageType.GAMEMESSAGE) {
+            geSeller.lastGameMessage = event.getMessage();
+        }
     }
 
     @Override

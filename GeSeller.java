@@ -33,6 +33,8 @@ public class GeSeller {
     private boolean percentReady;   // the button is known to say -99%
     private boolean layoutLogged;
     private int customiseTries;
+    /** The last game chat message (set by the script's ChatMessage subscriber), for failure logs. */
+    public String lastGameMessage = "";
     private String lastLayout = "";
 
     private String itemName;
@@ -99,10 +101,16 @@ public class GeSeller {
                 }
                 if (waited > STEP_TIMEOUT_TICKS) {
                     return fail("the sell offer didn't open (setupOpen=" + api.ge.isSetupOpen()
-                            + ", chosenItem=" + api.ge.chosenItem() + ", freeSlots=" + api.ge.freeSlots() + ")");
+                            + ", chosenItem=" + api.ge.chosenItem() + ", freeSlots=" + api.ge.freeSlots()
+                            + ", last game message: '" + lastGameMessage + "')");
                 }
-                if (waited % 3 == 0) {
-                    // Retry a click that wasn't sent or didn't land.
+                if (waited % 3 == 0 && waited > 0) {
+                    // The name click went out but nothing opened (names with "(4)" don't seem to
+                    // match): offer the slot by item id instead.
+                    boolean sent = offerById();
+                    log.accept("Offer by name didn't open " + itemName + "; by id: "
+                            + (sent ? "clicked" : "no Offer slot found"));
+                } else if (waited == 0) {
                     boolean sent = api.ge.openSellSlot(itemName);
                     if (!sent) {
                         // By name failed (e.g. a members item named "X (Members)" on a free world):

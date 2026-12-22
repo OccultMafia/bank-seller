@@ -136,7 +136,32 @@ public class Decanter {
             lastChangeTick = tick;
         }
 
-        // Bob's dose choice is a "which one?" box (the skill-multi interface), not a chat dialogue.
+        // Bob's "Decant all potions to:" box (interface 582): pick 4 doses.
+        net.runelite.api.widgets.Widget four = client.getWidget(net.runelite.api.gameval.InterfaceID.Decant.DECANT_4);
+        if (four != null && !four.isHidden()) {
+            sawDialogue = true;
+            if (tick - lastClickTick >= 2) {
+                String[] actions = four.getActions();
+                String action = null;
+                if (actions != null) {
+                    for (String a : actions) {
+                        if (a != null && !a.isEmpty()) {
+                            action = a;
+                            break;
+                        }
+                    }
+                }
+                boolean sent = action != null
+                        ? api.widgets.interact(four, action)
+                        : api.widgets.clickButton(net.runelite.api.gameval.InterfaceID.Decant.DECANT_4);
+                log.accept("Decant box: clicked 4 doses (" + (action != null ? "action '" + action + "'" : "button")
+                        + (sent ? "" : ", not sent") + ")");
+                lastClickTick = tick;
+            }
+            return;
+        }
+
+        // Other dose choices may use the skill-multi box.
         if (api.widgets.isSkillMultiOpen()) {
             sawDialogue = true;
             List<String> options = multiOptions();

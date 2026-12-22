@@ -235,7 +235,14 @@ public class Main extends Script {
             boolean wornFirst = wornBlocked && wornSellable() != null && api.inventory.emptySlots() > 0;
             if (!wornFirst && carried.size() + withdrawing.size() < wanted) {
                 Integer next = nextBankCandidate(carried);
-                if (next != null) {
+                if (next != null && api.inventory.emptySlots() > 0) {
+                    // withdrawAll(true, ..) alone has handed over unnoted items: switch the bank's
+                    // Note mode on first, so each item takes one slot.
+                    if (!api.bank.isNoting()) {
+                        setStatus("Turning on note mode");
+                        api.bank.enableNoting();
+                        return;
+                    }
                     log("Withdrawing {} x{} as notes", name(next), api.bank.cached().withId(next).quantity());
                     setStatus("Withdrawing " + name(next));
                     boolean sent = api.bank.withdrawAll(true, next);
@@ -429,6 +436,11 @@ public class Main extends Script {
                 return true;
             }
             if (tick - e.getValue() > WITHDRAW_TIMEOUT_TICKS) {
+                if (api.inventory.emptySlots() == 0) {
+                    // No room was the reason, not the item: try it again on a later batch.
+                    log("Withdraw of {} didn't fit (inventory full), retrying later", name(e.getKey()));
+                    return true;
+                }
                 log("Withdraw of {} didn't arrive, skipping it", name(e.getKey()));
                 skipped.add(e.getKey());
                 bridge.incident("withdraw_failed", "Noted withdraw of " + name(e.getKey())

@@ -42,6 +42,7 @@ public class Main extends Script {
     private static final int SELL_QUEUE_MAX_TICKS = 60;
     private static final int WITHDRAW_TIMEOUT_TICKS = 6;
     private static final int MAX_SELL_ATTEMPTS = 2;
+    private static final int COLLECT_RETRY_TICKS = 3;
 
     @Inject private BankSellerConfig config;
     @Inject private ItemManager itemManager;
@@ -62,6 +63,9 @@ public class Main extends Script {
     private boolean depositedJunk;   // the per-visit deposit pass is done
     private boolean wornBlocked;     // last bank visit had no room for the worn items
     private int lastEquipDepositTick = -100;
+    private boolean bankFull;        // the bank had no free slot when last open
+    private int collectToBankTries;  // "Collect to bank" clicks while offers stayed uncollected
+    private int lastCollectTick = -100;
     private int pendingSaleId = -1;  // unnoted id of the last sellAll submitted
     private int pendingSaleTick;
     private boolean sawSellQueue;
@@ -143,14 +147,32 @@ public class Main extends Script {
         trackOffers(tick);
 
         // ---- Collect finished offers (coins and cancelled items) to the bank ----
+        // A full bank refuses "Collect to bank" for anything needing a new slot (e.g. coins with
+        // no coins stack yet), so then collect to the inventory: coins take one slot and are
+        // banked on a later visit once there's room.
         if (api.ge.hasCompletedOffers()) {
-            if (openGe()) {
-                setStatus("Collecting to bank");
-                api.ge.collectAll(true);
+            if (openGe() && tick - lastCollectTick >= COLLECT_RETRY_TICKS) {
+                boolean toBank = !bankFull && collectToBankTries < 2;
+                if (!toBank && api.inventory.emptySlots() == 0 && !api.inventory.contains(COINS)) {
+                    setStatus("No room to collect");
+                    bridge.incident("collect_blocked",
+                            "Bank and inventory full: finished offers can't be collected", null);
+                    stop();
+                    return;
+                }
+                if (toBank) {
+                    collectToBankTries++;
+                } else if (collectToBankTries >= 2 && !bankFull) {
+                    log("Collect to bank didn't clear the offers (bank full?), collecting to inventory");
+                }
+                setStatus(toBank ? "Collecting to bank" : "Collecting to inventory (bank full)");
+                api.ge.collectAll(toBank);
+                lastCollectTick = tick;
                 bridge.progress();
             }
             return;
         }
+        collectToBankTries = 0;
 
         // ---- Cancel offers that won't fill at 1gp ----
         int stuck = stuckSlot(tick);
@@ -175,6 +197,11 @@ public class Main extends Script {
         // ---- Bank: deposit junk, withdraw the next batch as notes ----
         if (api.bank.isOpen()) {
             bankChecked = true;
+            boolean full = api.bank.freeSlots() == 0;
+            if (full != bankFull) {
+                log("Bank is {}", full ? "full: finished offers will be collected to the inventory" : "no longer full");
+                bankFull = full;
+            }
             if (!depositedJunk) {
                 // Bank whatever there is room for; sellables get sold from the bank afterwards.
                 // Items without room stay carried: sellables are sold from the inventory, the rest

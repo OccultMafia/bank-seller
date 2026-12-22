@@ -52,6 +52,8 @@ public class Main extends Script {
     private final Set<Integer> skipped = new HashSet<>();
     private final Map<Integer, Integer> sellAttempts = new HashMap<>();
     private final Map<Integer, Integer> withdrawFails = new HashMap<>();
+    /** Unnoted id -> tick its sell flow ended, until its offer is seen (or it failed). */
+    private final Map<Integer, Integer> pendingSales = new HashMap<>();
     /** Items already logged as having no GE price. */
     private final Set<Integer> noGePrice = new HashSet<>();
     /** Unnoted id -> tick a withdraw was sent, until it shows in the inventory. */
@@ -72,7 +74,6 @@ public class Main extends Script {
     private int lastCollectTick = -100;
     private int pendingSaleId = -1;  // unnoted id of the last sellAll submitted
     private int pendingSaleTick;
-    private boolean sawSellQueue;
     private int sold;
 
     @Override
@@ -129,13 +130,15 @@ public class Main extends Script {
 
         // ---- A sell flow is running in the background ----
         if (api.actions.isRunning(GrandExchange.SELL_QUEUE)) {
-            sawSellQueue = true;
             if (pendingSaleId != -1 && tick - pendingSaleTick > SELL_QUEUE_MAX_TICKS) {
                 say("Sell flow for {} took too long, cancelling", name(pendingSaleId));
                 api.actions.cancel(GrandExchange.SELL_QUEUE);
                 failSale(pendingSaleId);
+                pendingSales.remove(pendingSaleId);
                 pendingSaleId = -1;
             }
+            // Verification windows start once the flow ends, not while it's still clicking.
+            pendingSales.replaceAll((k, v) -> tick);
             setStatus("Selling " + (pendingSaleId == -1 ? "" : name(pendingSaleId)));
             return;
         }
@@ -144,17 +147,22 @@ public class Main extends Script {
             api.ge.acceptPriceWarning();
             return;
         }
-        if (pendingSaleId != -1 && checkPendingSale(tick)) {
-            return;
-        }
 
         trackOffers(tick);
+        List<Integer> carried = carriedSellables();
+        verifyPendingSales(tick, carried);
+        int freeGe = api.ge.freeSlots();
+        // Carried items not already on their way into an offer.
+        List<Integer> toList = new ArrayList<>(carried);
+        toList.removeAll(pendingSales.keySet());
 
-        // ---- Collect finished offers (coins and cancelled items) to the bank ----
+        // ---- Collect finished offers (coins and cancelled items) ----
+        // Only once every slot is taken, or nothing is left to list: one Collect click then frees
+        // all slots, instead of a click after each sale.
         // A full bank refuses "Collect to bank" for anything needing a new slot (e.g. coins with
         // no coins stack yet), so then collect to the inventory: coins take one slot and are
         // banked on a later visit once there's room.
-        if (api.ge.hasCompletedOffers()) {
+        if (api.ge.hasCompletedOffers() && !api.bank.isOpen() && (freeGe == 0 || toList.isEmpty())) {
             if (openGe() && tick - lastCollectTick >= COLLECT_RETRY_TICKS) {
                 boolean toBank = !bankFull && collectToBankTries < 2;
                 if (!toBank && api.inventory.emptySlots() == 0 && !api.inventory.contains(COINS)) {
@@ -194,9 +202,6 @@ public class Main extends Script {
             }
             return;
         }
-
-        List<Integer> carried = carriedSellables();
-        int freeGe = api.ge.freeSlots();
 
         // ---- Bank: deposit junk, withdraw the next batch as notes ----
         if (api.bank.isOpen()) {
@@ -305,7 +310,7 @@ public class Main extends Script {
         }
 
         // ---- Sell what we carry ----
-        if (!carried.isEmpty() && freeGe > 0) {
+        if (!toList.isEmpty() && freeGe > 0) {
             if (!openGe()) {
                 return;
             }
@@ -314,16 +319,20 @@ public class Main extends Script {
                 api.ge.close();
                 return;
             }
-            int id = carried.get(0);
+            int id = toList.get(0);
             String itemName = name(id);
             say("Selling all {} at {}gp (GE slots free: {})", itemName, PRICE, freeGe);
             setStatus("Selling " + itemName);
             api.ge.sellAll(itemName, PRICE);
             pendingSaleId = id;
             pendingSaleTick = tick;
-            sawSellQueue = false;
+            pendingSales.put(id, tick);
             sellAttempts.merge(id, 1, Integer::sum);
             return;
+        }
+        if (!pendingSales.isEmpty()) {
+            setStatus("Checking offers");
+            return; // wait for the last sales' offers before banking or collecting more
         }
 
         // ---- Nothing carried to sell (or no free slot) ----
@@ -360,26 +369,30 @@ public class Main extends Script {
     }
 
     /** True while still waiting to see whether the last sale placed an offer. */
-    private boolean checkPendingSale(int tick) {
-        int id = pendingSaleId;
-        if (hasOfferFor(id)) {
-            say("Offer placed for {}", name(id));
-            sold++;
-            bridge.progress();
-            pendingSaleId = -1;
-            return false;
-        }
-        if (tick - pendingSaleTick < SELL_VERIFY_TICKS) {
-            setStatus("Checking offer for " + name(id));
+    /**
+     * Checks the sales placed so far without holding up the next one: a sale worked once its
+     * offer shows or the item has left the inventory; it failed if the item is still carried with
+     * no offer after SELL_VERIFY_TICKS.
+     */
+    private void verifyPendingSales(int tick, List<Integer> carried) {
+        pendingSales.entrySet().removeIf(e -> {
+            int id = e.getKey();
+            if (hasOfferFor(id) || !carried.contains(id)) {
+                say("Offer placed for {}", name(id));
+                sold++;
+                bridge.progress();
+                return true;
+            }
+            if (tick - e.getValue() < SELL_VERIFY_TICKS) {
+                return false;
+            }
+            say("No offer appeared for {}", name(id));
+            failSale(id);
             return true;
+        });
+        if (pendingSaleId != -1 && !pendingSales.containsKey(pendingSaleId)) {
+            pendingSaleId = -1;
         }
-        say("No offer appeared for {} (queue seen: {})", name(id), sawSellQueue);
-        failSale(id);
-        pendingSaleId = -1;
-        if (api.ge.isSetupOpen()) {
-            api.ge.close();
-        }
-        return true;
     }
 
     private void failSale(int id) {

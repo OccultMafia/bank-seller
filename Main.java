@@ -13,6 +13,8 @@ import org.pureapps.api.data.BankLocation;
 import org.pureapps.api.scripts.Script;
 import org.pureapps.api.scripts.ScriptManifest;
 
+import claudebridge.ClaudeBridge;
+
 import javax.inject.Inject;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -52,6 +54,8 @@ public class Main extends Script {
     /** GE slot -> tick its current sell offer was first seen. */
     private final Map<Integer, Integer> offerSeen = new HashMap<>();
 
+    private ClaudeBridge bridge;
+    private String step = "start";
     private WorldPoint geTile;
     private boolean walkSent;
     private boolean bankChecked;     // bank was opened and read this session
@@ -66,12 +70,26 @@ public class Main extends Script {
     @Override
     public void onStart() {
         geTile = BankLocation.GRAND_EXCHANGE.getWorldPoint();
+        // Offers at 1gp normally fill in seconds; 10 minutes without progress means we're stuck.
+        bridge = new ClaudeBridge("bank-seller", client, this::log)
+                .noProgressTicks(1000)
+                .state(() -> Map.of(
+                        "step", step,
+                        "pendingSale", pendingSaleId == -1 ? "none" : name(pendingSaleId),
+                        "geFreeSlots", api.ge.freeSlots(),
+                        "activeOffers", activeOffers(),
+                        "withdrawing", describe(withdrawing.keySet()),
+                        "skipped", describe(skipped),
+                        "bankChecked", bankChecked,
+                        "wornBlocked", wornBlocked,
+                        "offersPlaced", sold));
         log("Started. Keep list: '{}', max value: {}, stuck minutes: {}",
                 config.keepItems(), config.maxValue(), config.stuckMinutes());
     }
 
     @Override
     public void onLoop() {
+        bridge.tick();
         WorldPoint here = api.player.getWorldLocation();
         if (here == null) {
             return;
@@ -87,16 +105,17 @@ public class Main extends Script {
                 api.walker.walkTo(geTile);
                 walkSent = true;
             }
-            status("Walking to the Grand Exchange");
+            setStatus("Walking to the Grand Exchange");
+            bridge.progress(); // a long walk is progress, not a stall
             return;
         }
         if (api.walker.isWalking()) {
-            status("Walking");
+            setStatus("Walking");
             return;
         }
 
         if (api.bank.isPinRequested()) {
-            status("Waiting for bank PIN");
+            setStatus("Waiting for bank PIN");
             return;
         }
 
@@ -109,7 +128,7 @@ public class Main extends Script {
                 failSale(pendingSaleId);
                 pendingSaleId = -1;
             }
-            status("Selling " + (pendingSaleId == -1 ? "" : name(pendingSaleId)));
+            setStatus("Selling " + (pendingSaleId == -1 ? "" : name(pendingSaleId)));
             return;
         }
         if (api.ge.isPriceWarningOpen()) {
@@ -126,8 +145,9 @@ public class Main extends Script {
         // ---- Collect finished offers (coins and cancelled items) to the bank ----
         if (api.ge.hasCompletedOffers()) {
             if (openGe()) {
-                status("Collecting to bank");
+                setStatus("Collecting to bank");
                 api.ge.collectAll(true);
+                bridge.progress();
             }
             return;
         }
@@ -139,6 +159,9 @@ public class Main extends Script {
                 GrandExchangeOffer offer = client.getGrandExchangeOffers()[stuck];
                 log("Offer for {} in slot {} hasn't sold after {} min, aborting and skipping it",
                         name(offer.getItemId()), stuck, config.stuckMinutes());
+                bridge.incident("offer_stuck", "1gp offer for " + name(offer.getItemId())
+                        + " didn't fill in " + config.stuckMinutes() + " min; aborted",
+                        Map.of("slot", stuck, "itemId", offer.getItemId()));
                 skipped.add(offer.getItemId());
                 api.ge.abort(stuck);
                 offerSeen.remove(stuck);
@@ -158,7 +181,7 @@ public class Main extends Script {
                 // wait for a later visit once selling has freed bank slots.
                 int dep = carriedDepositable();
                 if (dep != -1) {
-                    status("Depositing " + name(dep));
+                    setStatus("Depositing " + name(dep));
                     api.bank.depositAll(dep);
                     return;
                 }
@@ -167,7 +190,7 @@ public class Main extends Script {
                     wornBlocked = false;
                     if (tick - lastEquipDepositTick >= 3) {
                         log("Depositing worn items");
-                        status("Depositing worn items");
+                        setStatus("Depositing worn items");
                         api.bank.depositEquipment();
                         lastEquipDepositTick = tick;
                     }
@@ -187,7 +210,7 @@ public class Main extends Script {
                 Integer next = nextBankCandidate(carried);
                 if (next != null) {
                     log("Withdrawing {} x{} as notes", name(next), api.bank.cached().withId(next).quantity());
-                    status("Withdrawing " + name(next));
+                    setStatus("Withdrawing " + name(next));
                     boolean sent = api.bank.withdrawAll(true, next);
                     // Track it either way: a withdraw that keeps failing times out and is skipped.
                     withdrawing.put(next, tick);
@@ -198,7 +221,7 @@ public class Main extends Script {
                 }
             }
             if (!withdrawing.isEmpty()) {
-                status("Waiting for withdraws");
+                setStatus("Waiting for withdraws");
                 return;
             }
             if (carried.isEmpty() && !wornFirst && activeOffers() == 0 && nextBankCandidate(carried) == null) {
@@ -208,12 +231,13 @@ public class Main extends Script {
             if (carried.isEmpty() && activeOffers() == 0 && api.inventory.emptySlots() == 0) {
                 log("Bank and inventory are both full of items that can't be sold or banked; "
                         + "free a bank slot or an inventory slot and start again");
-                status("Stuck: bank and inventory full");
+                setStatus("Stuck: bank and inventory full");
+                bridge.incident("bank_full", "Bank and inventory both full of unsellable, unbankable items", null);
                 api.bank.close();
                 stop();
                 return;
             }
-            status("Closing bank");
+            setStatus("Closing bank");
             api.bank.close();
             return;
         }
@@ -233,7 +257,7 @@ public class Main extends Script {
                     return;
                 }
                 log("Taking off {} to sell it", name(piece.getId()));
-                status("Removing " + name(piece.getId()));
+                setStatus("Removing " + name(piece.getId()));
                 api.equipment.unequip(piece.getSlot());
                 return;
             }
@@ -252,7 +276,7 @@ public class Main extends Script {
             int id = carried.get(0);
             String itemName = name(id);
             log("Selling all {} at {}gp (GE slots free: {})", itemName, PRICE, freeGe);
-            status("Selling " + itemName);
+            setStatus("Selling " + itemName);
             api.ge.sellAll(itemName, PRICE);
             pendingSaleId = id;
             pendingSaleTick = tick;
@@ -267,7 +291,7 @@ public class Main extends Script {
             return;
         }
         if (activeOffers() > 0) {
-            status("Waiting for " + activeOffers() + " offer(s) to sell");
+            setStatus("Waiting for " + activeOffers() + " offer(s) to sell");
             return;
         }
         // Bank holds nothing sellable and no offers are up: one last bank visit deposits leftovers.
@@ -279,6 +303,9 @@ public class Main extends Script {
         api.walker.cancel();
         api.actions.cancel(GrandExchange.SELL_QUEUE);
         log("Stopped. Offers placed: {}, items skipped: {}", sold, skipped.size());
+        if (bridge != null) {
+            bridge.close();
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -286,7 +313,7 @@ public class Main extends Script {
     private void finish() {
         log("Bank cleaned: no tradeable items left to sell. Offers placed: {}. Skipped: {}",
                 sold, describe(skipped));
-        status("Done");
+        setStatus("Done");
         api.bank.close();
         stop();
     }
@@ -297,11 +324,12 @@ public class Main extends Script {
         if (hasOfferFor(id)) {
             log("Offer placed for {}", name(id));
             sold++;
+            bridge.progress();
             pendingSaleId = -1;
             return false;
         }
         if (tick - pendingSaleTick < SELL_VERIFY_TICKS) {
-            status("Checking offer for " + name(id));
+            setStatus("Checking offer for " + name(id));
             return true;
         }
         log("No offer appeared for {} (queue seen: {})", name(id), sawSellQueue);
@@ -317,6 +345,8 @@ public class Main extends Script {
         if (sellAttempts.getOrDefault(id, 0) >= MAX_SELL_ATTEMPTS) {
             log("Giving up on {} after {} tries; it goes back to the bank", name(id), MAX_SELL_ATTEMPTS);
             skipped.add(id);
+            bridge.incident("sale_failed", "No GE offer could be placed for " + name(id)
+                    + " after " + MAX_SELL_ATTEMPTS + " tries; skipped", Map.of("itemId", id));
             depositedJunk = false; // deposit it on the next bank visit
         }
     }
@@ -374,6 +404,8 @@ public class Main extends Script {
             if (tick - e.getValue() > WITHDRAW_TIMEOUT_TICKS) {
                 log("Withdraw of {} didn't arrive, skipping it", name(e.getKey()));
                 skipped.add(e.getKey());
+                bridge.incident("withdraw_failed", "Noted withdraw of " + name(e.getKey())
+                        + " never reached the inventory; skipped", Map.of("itemId", e.getKey()));
                 return true;
             }
             return false;
@@ -504,25 +536,31 @@ public class Main extends Script {
             api.bank.close();
             return false;
         }
-        status("Opening Grand Exchange");
+        setStatus("Opening Grand Exchange");
         api.ge.open();
         return false;
     }
 
     private void openBank() {
         if (api.bank.isOpening()) {
-            status("Opening bank");
+            setStatus("Opening bank");
             return;
         }
         if (api.ge.isOpen()) {
             api.ge.close();
             return;
         }
-        status("Opening bank");
+        setStatus("Opening bank");
         depositedJunk = false;
         if (!api.bank.open()) {
             api.bank.openClosest();
         }
+    }
+
+    /** The overlay's status line, also kept as the bridge's "step". */
+    private void setStatus(String text) {
+        step = text;
+        status(text);
     }
 
     private String name(int id) {

@@ -71,6 +71,9 @@ public class Main extends Script {
     private boolean depositedJunk;   // the per-visit deposit pass is done
     private boolean wornBlocked;     // last bank visit had no room for the worn items
     private int lastEquipDepositTick = -100;
+    private int lastInvDepositTick = -100;
+    private int invDepositClicks;    // per bank visit
+    private int equipDepositClicks;  // per bank visit
     private boolean bankFull;        // the bank had no free slot when last open
     private int collectToBankTries;  // "Collect to bank" clicks while offers stayed uncollected
     private int lastCollectTick = -100;
@@ -241,20 +244,26 @@ public class Main extends Script {
                 // Bank whatever there is room for; sellables get sold from the bank afterwards.
                 // Items without room stay carried: sellables are sold from the inventory, the rest
                 // wait for a later visit once selling has freed bank slots.
-                int dep = carriedDepositable();
-                if (dep != -1) {
-                    setStatus("Depositing " + name(dep));
-                    api.bank.depositAll(dep);
+                // One "Deposit inventory" and one "Deposit worn items" click (the game banks what
+                // fits), each given 3 ticks to show and tried at most twice a visit.
+                if (carriedDepositable() != -1 && invDepositClicks < 2) {
+                    if (tick - lastInvDepositTick >= 3) {
+                        say("Deposit inventory");
+                        setStatus("Depositing inventory");
+                        api.bank.depositInventory();
+                        lastInvDepositTick = tick;
+                        invDepositClicks++;
+                    }
                     return;
                 }
                 List<Integer> worn = wornIds();
-                if (!worn.isEmpty() && worn.stream().allMatch(api.bank::canDeposit)) {
-                    wornBlocked = false;
+                if (!worn.isEmpty() && equipDepositClicks < 2 && worn.stream().anyMatch(api.bank::canDeposit)) {
                     if (tick - lastEquipDepositTick >= 3) {
-                        say("Depositing worn items");
+                        say("Deposit worn items");
                         setStatus("Depositing worn items");
                         api.bank.depositEquipment();
                         lastEquipDepositTick = tick;
+                        equipDepositClicks++;
                     }
                     return;
                 }
@@ -660,6 +669,8 @@ public class Main extends Script {
         }
         setStatus("Opening bank");
         depositedJunk = false;
+        invDepositClicks = 0;
+        equipDepositClicks = 0;
         if (!api.bank.open()) {
             api.bank.openClosest();
         }

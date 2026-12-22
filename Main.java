@@ -359,7 +359,7 @@ public class Main extends Script {
             setStatus("Selling " + itemName);
             if (geSeller.usable()) {
                 say("Selling all {} at -{}% (GE slots free: {})", itemName, GeSeller.PERCENT, freeGe);
-                geSeller.start(itemName, tick);
+                geSeller.start(itemName, id, tick);
             } else {
                 say("Selling all {} at {}gp (GE slots free: {})", itemName, PRICE, freeGe);
                 api.ge.sellAll(itemName, PRICE);

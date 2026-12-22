@@ -36,6 +36,7 @@ public class GeSeller {
     private String lastLayout = "";
 
     private String itemName;
+    private int itemId;
     private Step step;
     private int stepTick;
     private int priceBefore;
@@ -60,8 +61,10 @@ public class GeSeller {
         return lastLayout;
     }
 
-    public void start(String name, int tick) {
+    /** itemId: the unnoted id, used to see whether the item fills more than one inventory slot. */
+    public void start(String name, int itemId, int tick) {
         itemName = name;
+        this.itemId = itemId;
         go(Step.OPEN, tick);
     }
 
@@ -108,8 +111,15 @@ public class GeSeller {
                 return true;
 
             case ALL:
-                api.ge.clickAllQuantity();
-                go(percentReady ? Step.PERCENT : Step.CHECK_PERCENT, tick + 1);
+                // One inventory slot: the offer already holds the whole stack, so All is a wasted
+                // click. Noted + unnoted stacks (or several unnoted pieces) need it.
+                if (slotsHolding(itemId) > 1) {
+                    api.ge.clickAllQuantity();
+                    go(percentReady ? Step.PERCENT : Step.CHECK_PERCENT, tick + 1);
+                } else {
+                    go(percentReady ? Step.PERCENT : Step.CHECK_PERCENT, tick);
+                    return tick(tick);
+                }
                 return true;
 
             case CHECK_PERCENT: {
@@ -187,6 +197,22 @@ public class GeSeller {
                 return true;
         }
         return true;
+    }
+
+    /** Inventory slots holding the item in either its unnoted or its noted form. */
+    private int slotsHolding(int unnotedId) {
+        net.runelite.api.ItemContainer inv = client.getItemContainer(net.runelite.api.gameval.InventoryID.INV);
+        if (inv == null) {
+            return 0;
+        }
+        int noted = client.getItemDefinition(unnotedId).getLinkedNoteId();
+        int slots = 0;
+        for (net.runelite.api.Item item : inv.getItems()) {
+            if (item.getId() == unnotedId || (noted > 0 && item.getId() == noted)) {
+                slots++;
+            }
+        }
+        return slots;
     }
 
     private void go(Step next, int tick) {

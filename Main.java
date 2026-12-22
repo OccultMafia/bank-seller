@@ -62,6 +62,8 @@ public class Main extends Script {
     private final Map<Integer, Integer> offerSeen = new HashMap<>();
 
     private ClaudeBridge bridge;
+    private GeSeller geSeller;
+    private boolean layoutReported;
     private String step = "start";
     private WorldPoint geTile;
     private boolean walkSent;
@@ -79,6 +81,7 @@ public class Main extends Script {
     @Override
     public void onStart() {
         geTile = BankLocation.GRAND_EXCHANGE.getWorldPoint();
+        geSeller = new GeSeller(api, client, line -> say("{}", line));
         // Offers at 1gp normally fill in seconds; 10 minutes without progress means we're stuck.
         bridge = new ClaudeBridge("bank-seller", client, this::log)
                 .noProgressTicks(1000)
@@ -125,6 +128,29 @@ public class Main extends Script {
 
         if (api.bank.isPinRequested()) {
             setStatus("Waiting for bank PIN");
+            return;
+        }
+
+        // ---- Our -99% sell flow, one click a tick ----
+        if (geSeller.active()) {
+            pendingSales.replaceAll((k, v) -> tick);
+            boolean wasUsable = geSeller.usable();
+            if (!geSeller.tick(tick) && pendingSaleId != -1) {
+                if (wasUsable && !geSeller.usable()) {
+                    // The button route is off, not the item: don't count this try against it.
+                    sellAttempts.merge(pendingSaleId, -1, Integer::sum);
+                } else {
+                    failSale(pendingSaleId);
+                }
+                pendingSales.remove(pendingSaleId);
+                pendingSaleId = -1;
+            }
+            if (!geSeller.usable() && !layoutReported) {
+                layoutReported = true;
+                bridge.incident("ge_layout", "-99% price button route unusable, fell back to 1gp; offer screen layout attached",
+                        Map.of("layout", geSeller.lastLayout()));
+            }
+            setStatus("Selling " + (pendingSaleId == -1 ? "" : name(pendingSaleId)) + " at -" + GeSeller.PERCENT + "%");
             return;
         }
 
@@ -321,9 +347,14 @@ public class Main extends Script {
             }
             int id = toList.get(0);
             String itemName = name(id);
-            say("Selling all {} at {}gp (GE slots free: {})", itemName, PRICE, freeGe);
             setStatus("Selling " + itemName);
-            api.ge.sellAll(itemName, PRICE);
+            if (geSeller.usable()) {
+                say("Selling all {} at -{}% (GE slots free: {})", itemName, GeSeller.PERCENT, freeGe);
+                geSeller.start(itemName, tick);
+            } else {
+                say("Selling all {} at {}gp (GE slots free: {})", itemName, PRICE, freeGe);
+                api.ge.sellAll(itemName, PRICE);
+            }
             pendingSaleId = id;
             pendingSaleTick = tick;
             pendingSales.put(id, tick);
@@ -352,6 +383,9 @@ public class Main extends Script {
     public void onStop() {
         api.walker.cancel();
         api.actions.cancel(GrandExchange.SELL_QUEUE);
+        if (geSeller != null) {
+            geSeller.cancel();
+        }
         say("Stopped. Offers placed: {}, items skipped: {}", sold, skipped.size());
         if (bridge != null) {
             bridge.close();

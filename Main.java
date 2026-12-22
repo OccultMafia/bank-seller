@@ -44,6 +44,7 @@ public class Main extends Script {
     private static final int MAX_WITHDRAW_ATTEMPTS = 2;
     private static final int MAX_SELL_ATTEMPTS = 2;
     private static final int COLLECT_RETRY_TICKS = 3;
+    private static final int NOTE_CLICK_GAP_TICKS = 4;
 
     @Inject private BankSellerConfig config;
     @Inject private ItemManager itemManager;
@@ -71,6 +72,7 @@ public class Main extends Script {
     private boolean depositedJunk;   // the per-visit deposit pass is done
     private boolean wornBlocked;     // last bank visit had no room for the worn items
     private int lastEquipDepositTick = -100;
+    private int lastNoteClickTick = -100;
     private int lastInvDepositTick = -100;
     private int invDepositClicks;    // per bank visit
     private int equipDepositClicks;  // per bank visit
@@ -285,9 +287,15 @@ public class Main extends Script {
                 if (next != null && withdrawing.isEmpty()) {
                     // withdrawAll(true, ..) alone has handed over unnoted items: switch the bank's
                     // Note mode on first, so each item takes one slot.
+                    // The Note state shows a tick or two after the click: clicking again meanwhile
+                    // toggles it back off. One click, then wait for it before withdrawing.
                     if (!api.bank.isNoting()) {
+                        if (tick - lastNoteClickTick >= NOTE_CLICK_GAP_TICKS) {
+                            say("Turning on note mode");
+                            api.bank.enableNoting();
+                            lastNoteClickTick = tick;
+                        }
                         setStatus("Turning on note mode");
-                        api.bank.enableNoting();
                         return;
                     }
                     say("Withdrawing {} x{} as notes", name(next), api.bank.cached().withId(next).quantity());

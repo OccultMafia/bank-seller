@@ -460,6 +460,15 @@ public class Main extends Script {
     }
 
     private void failSale(int id) {
+        String msg = geSeller == null ? "" : geSeller.lastGameMessage;
+        if (msg != null && msg.contains("can't trade that item on the Grand Exchange")) {
+            // The game's own verdict: not GE-tradeable, though RuneLite lists a price for it.
+            say("{}: the game says it can't go on the GE; leaving it in the bank", name(id));
+            skipped.add(id);
+            depositedJunk = false;
+            geSeller.lastGameMessage = "";
+            return;
+        }
         if (sellAttempts.getOrDefault(id, 0) >= MAX_SELL_ATTEMPTS) {
             say("Giving up on {} after {} tries; it goes back to the bank", name(id), MAX_SELL_ATTEMPTS);
             skipped.add(id);

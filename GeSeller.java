@@ -67,6 +67,7 @@ public class GeSeller {
     public void start(String name, int itemId, int tick) {
         itemName = name;
         this.itemId = itemId;
+        lastGameMessage = "";
         go(Step.OPEN, tick);
     }
 

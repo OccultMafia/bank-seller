@@ -90,14 +90,20 @@ public class GeSeller {
         int waited = tick - stepTick;
         switch (step) {
             case OPEN:
-                if (api.ge.isSetupOpen() && api.ge.chosenItem() > 0) {
+                if (api.ge.isSetupOpen()) {
                     go(Step.ALL, tick);
                     return true;
                 }
-                if (waited == 0) {
-                    api.ge.openSellSlot(itemName);
-                } else if (waited > STEP_TIMEOUT_TICKS) {
-                    return fail("the sell offer didn't open");
+                if (waited > STEP_TIMEOUT_TICKS) {
+                    return fail("the sell offer didn't open (setupOpen=" + api.ge.isSetupOpen()
+                            + ", chosenItem=" + api.ge.chosenItem() + ", freeSlots=" + api.ge.freeSlots() + ")");
+                }
+                if (waited % 3 == 0) {
+                    // Retry a click that wasn't sent or didn't land.
+                    boolean sent = api.ge.openSellSlot(itemName);
+                    if (!sent) {
+                        log.accept("openSellSlot(" + itemName + ") wasn't sent (try at +" + waited + " ticks)");
+                    }
                 }
                 return true;
 

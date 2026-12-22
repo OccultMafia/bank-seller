@@ -105,7 +105,11 @@ public class GeSeller {
                     // Retry a click that wasn't sent or didn't land.
                     boolean sent = api.ge.openSellSlot(itemName);
                     if (!sent) {
-                        log.accept("openSellSlot(" + itemName + ") wasn't sent (try at +" + waited + " ticks)");
+                        // By name failed (e.g. a members item named "X (Members)" on a free world):
+                        // click its slot in the GE inventory panel by id instead.
+                        sent = offerById();
+                        log.accept("openSellSlot(" + itemName + ") wasn't sent (try at +" + waited
+                                + " ticks); by id: " + (sent ? "clicked" : "no Offer slot found"));
                     }
                 }
                 return true;
@@ -197,6 +201,21 @@ public class GeSeller {
                 return true;
         }
         return true;
+    }
+
+    /** Clicks Offer on the item's slot (noted or not) in the GE's side inventory panel. */
+    private boolean offerById() {
+        int noted = client.getItemDefinition(itemId).getLinkedNoteId();
+        for (int id : new int[] {noted, itemId}) {
+            if (id <= 0) {
+                continue;
+            }
+            List<Widget> slots = api.widgets.query().itemId(id).hasAction("Offer").visible().list();
+            if (!slots.isEmpty()) {
+                return api.widgets.interact(slots.get(0), "Offer");
+            }
+        }
+        return false;
     }
 
     /** Inventory slots holding the item in either its unnoted or its noted form. */

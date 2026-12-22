@@ -60,8 +60,6 @@ public class Main extends Script {
     private final Set<Integer> noGePrice = new HashSet<>();
     /** Members items logged as tried despite the free world's untradeable flag. */
     private final Set<Integer> membersTried = new HashSet<>();
-    /** The GE refused a members item on this free world: leave every members item. */
-    private boolean membersBlocked;
     /** Unnoted id -> tick a withdraw was sent, until it shows in the inventory. */
     private final Map<Integer, Integer> withdrawing = new HashMap<>();
     /** GE slot -> tick its current sell offer was first seen. */
@@ -452,17 +450,6 @@ public class Main extends Script {
     }
 
     private void failSale(int id) {
-        ItemComposition comp = itemManager.getItemComposition(id);
-        if (comp.isMembers() && !client.getWorldType().contains(WorldType.MEMBERS) && !membersBlocked) {
-            // The GE refused a members item on this free world (no Offer option): it will refuse
-            // them all, so stop withdrawing and retrying each one.
-            membersBlocked = true;
-            skipped.add(id);
-            depositedJunk = false;
-            say("The GE won't take members items on this free world ({} refused); leaving every members item "
-                    + "in the bank. Run on a members world to sell them.", comp.getName());
-            return;
-        }
         if (sellAttempts.getOrDefault(id, 0) >= MAX_SELL_ATTEMPTS) {
             say("Giving up on {} after {} tries; it goes back to the bank", name(id), MAX_SELL_ATTEMPTS);
             skipped.add(id);
@@ -626,9 +613,6 @@ public class Main extends Script {
         // so for those the GE price below is the test. A members item the GE still refuses fails
         // twice and is skipped (failSale).
         boolean membersOnF2p = comp.isMembers() && !client.getWorldType().contains(WorldType.MEMBERS);
-        if (membersOnF2p && membersBlocked) {
-            return false;
-        }
         if (!comp.isTradeable() && !membersOnF2p) {
             return false;
         }
@@ -646,7 +630,7 @@ public class Main extends Script {
         }
         // Members items are tried on free worlds too: the GE often takes them. One it refuses
         // fails twice and is skipped (failSale).
-        String itemName = comp.getName();
+        String itemName = cleanName(comp.getName());
         if (itemName == null || itemName.isEmpty() || "null".equalsIgnoreCase(itemName)) {
             return false;
         }
@@ -731,7 +715,12 @@ public class Main extends Script {
     }
 
     private String name(int id) {
-        return itemManager.getItemComposition(id).getName();
+        return cleanName(itemManager.getItemComposition(id).getName());
+    }
+
+    /** On a free world the client names members items "X (Members)"; the GE and bank use "X". */
+    static String cleanName(String name) {
+        return name == null ? null : name.replaceAll("\s*\(Members\)$", "");
     }
 
     private String describe(Set<Integer> ids) {

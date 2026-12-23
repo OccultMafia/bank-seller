@@ -110,7 +110,31 @@ public class Decanter {
         return kind == Kind.POTION ? !bobDone : kind == Kind.JEWELLERY && !mattDone;
     }
 
+    /**
+     * The decanting kind of an item, or null. The experts only combine two or more partly used
+     * pieces of the same thing ("Arrr, ye've got nothing that I can combine" otherwise), so a lone
+     * partial piece in the bank and inventory together isn't one.
+     */
     private Kind kindOf(int id) {
+        Partial p = partialOf(id);
+        if (p == null) {
+            return null;
+        }
+        return partialPieces().getOrDefault(p.kind + ":" + p.base, 0L) >= 2 ? p.kind : null;
+    }
+
+    private static final class Partial {
+        final Kind kind;
+        final String base;
+
+        Partial(Kind kind, String base) {
+            this.kind = kind;
+            this.base = base;
+        }
+    }
+
+    /** What the item is a partly used piece of (unnoted id), ignoring how many there are. */
+    private Partial partialOf(int id) {
         String name = Main.cleanName(itemManager.getItemComposition(id).getName());
         if (name == null) {
             return null;
@@ -124,15 +148,49 @@ public class Decanter {
         Integer full = JEWELLERY.get(base);
         if (full != null) {
             // A version already sold as it is (e.g. glory (4)) isn't taken to Matt.
-            return n > 0 && n < full && !SOLD_CHARGES.get(base).contains(n) ? Kind.JEWELLERY : null;
+            return n > 0 && n < full && !SOLD_CHARGES.get(base).contains(n) ? new Partial(Kind.JEWELLERY, base) : null;
         }
         if (BANKED_JEWELLERY.contains(base)) {
             return null;
         }
         if (n >= 1 && n <= 3 && !base.startsWith("Waterskin") && fullPotionExists(m.group(1))) {
-            return Kind.POTION;
+            return new Partial(Kind.POTION, base);
         }
         return null;
+    }
+
+    private Map<String, Long> pieceCounts = new HashMap<>();
+    private int pieceCountTick = -1;
+
+    /** Partly used pieces held in the bank and inventory together, by kind and base name (per tick). */
+    private Map<String, Long> partialPieces() {
+        int now = client.getTickCount();
+        if (now == pieceCountTick) {
+            return pieceCounts;
+        }
+        Map<String, Long> counts = new HashMap<>();
+        for (org.pureapps.api.models.BankItem item : api.bank.cached().list()) {
+            addPieces(counts, item.getId(), item.getQuantity());
+        }
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv != null) {
+            for (Item item : inv.getItems()) {
+                addPieces(counts, item.getId(), item.getQuantity());
+            }
+        }
+        pieceCounts = counts;
+        pieceCountTick = now;
+        return counts;
+    }
+
+    private void addPieces(Map<String, Long> counts, int rawId, long quantity) {
+        if (rawId <= 0 || quantity <= 0) {
+            return;
+        }
+        Partial p = partialOf(itemManager.canonicalize(rawId));
+        if (p != null) {
+            counts.merge(p.kind + ":" + p.base, quantity, Long::sum);
+        }
     }
 
     /**

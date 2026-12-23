@@ -37,10 +37,27 @@ public class Decanter {
             Map.entry("Combat bracelet", 6),
             Map.entry("Ring of wealth", 5),
             Map.entry("Necklace of passage", 5),
-            Map.entry("Digsite pendant", 5),
-            Map.entry("Burning amulet", 5),
-            Map.entry("Slayer ring", 8),
-            Map.entry("Ring of returning", 5));
+            Map.entry("Burning amulet", 5));
+
+    /**
+     * The only charged versions sold (uncharged ones, with no "(n)", sell too). Every other charged
+     * version of a jewellery piece stays in the bank: it sells slowly or not at all.
+     */
+    private static final Map<String, java.util.Set<Integer>> SOLD_CHARGES = Map.ofEntries(
+            Map.entry("Ring of dueling", java.util.Set.of(8)),
+            Map.entry("Games necklace", java.util.Set.of(8)),
+            Map.entry("Ring of wealth", java.util.Set.of(5)),
+            Map.entry("Amulet of glory", java.util.Set.of(4, 6)),
+            Map.entry("Skills necklace", java.util.Set.of(6)),
+            Map.entry("Combat bracelet", java.util.Set.of(4, 6)),
+            Map.entry("Necklace of passage", java.util.Set.of(5)),
+            Map.entry("Burning amulet", java.util.Set.of(5)));
+
+    /** Charged jewellery that is never sold in any charged version. */
+    private static final java.util.Set<String> BANKED_JEWELLERY = java.util.Set.of(
+            "Digsite pendant", "Slayer ring", "Ring of returning", "Amulet of eternal glory");
+
+    private static final int NEAR_NPC = 2;
 
     private static final Pattern DOSE = Pattern.compile("^(.*?)\\s?\\((\\d)\\)$");
 
@@ -49,7 +66,7 @@ public class Decanter {
     private enum Step { BOB, MATT }
 
     private static final int CLICK_RETRY_TICKS = 6;
-    private static final int NPC_TIMEOUT_TICKS = 30;
+    private static final int NPC_TIMEOUT_TICKS = 50; // includes the walk across the GE
     private static final int SETTLE_TICKS = 3;
 
     private final Api api;
@@ -95,12 +112,37 @@ public class Decanter {
         int n = Integer.parseInt(m.group(2));
         Integer full = JEWELLERY.get(base);
         if (full != null) {
-            return n > 0 && n < full ? Kind.JEWELLERY : null;
+            // A version already sold as it is (e.g. glory (4)) isn't taken to Matt.
+            return n > 0 && n < full && !SOLD_CHARGES.get(base).contains(n) ? Kind.JEWELLERY : null;
+        }
+        if (BANKED_JEWELLERY.contains(base)) {
+            return null;
         }
         if (n >= 1 && n <= 3 && !base.startsWith("Waterskin") && fullPotionExists(m.group(1))) {
             return Kind.POTION;
         }
         return null;
+    }
+
+    /**
+     * Whether a charged jewellery piece is one of the versions sold: true for those, false for
+     * every other charged version (banked), null when the name isn't charged jewellery.
+     */
+    public static Boolean jewellerySold(String cleanName) {
+        if (cleanName == null) {
+            return null;
+        }
+        Matcher m = DOSE.matcher(cleanName);
+        if (!m.matches()) {
+            return null;
+        }
+        String base = m.group(1).trim();
+        int n = Integer.parseInt(m.group(2));
+        java.util.Set<Integer> sold = SOLD_CHARGES.get(base);
+        if (sold != null) {
+            return sold.contains(n);
+        }
+        return BANKED_JEWELLERY.contains(base) ? Boolean.FALSE : null;
     }
 
     /** Whether "base(4)" is a GE item, i.e. this really is a potion that decants to 4 doses. */
@@ -242,38 +284,50 @@ public class Decanter {
             next(tick);
             return;
         }
-        if (walkTarget != null && api.walker.isAt(walkTarget)) {
-            stopWalk();
+        // Find the expert by id straight-line, not only the "nearest reachable" one.
+        NPC npc = api.npcs.search().withId(npcId).nearest().orElse(null);
+        WorldPoint me = api.player.getWorldLocation();
+        if (npc == null || npc.getWorldLocation() == null || me == null) {
+            if (tick - lastClickTick >= CLICK_RETRY_TICKS) {
+                lastClickTick = tick;
+                log.accept("Decant at " + who + ": not in the scene");
+            }
+            return;
         }
+        WorldPoint at = npc.getWorldLocation();
+        boolean near = me.getPlane() == at.getPlane() && me.distanceTo(at) <= NEAR_NPC;
+
+        // First walk to a tile beside him, then click him from there.
+        if (!near) {
+            if (!api.walker.isWalking() && !api.player.isMoving() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
+                lastClickTick = tick;
+                WorldPoint target = standTile(npc);
+                if (target == null) {
+                    log.accept("Decant at " + who + ": no tile to stand on near " + at);
+                    return;
+                }
+                walkTarget = target;
+                api.walker.walkTo(target);
+                log.accept("Walking to " + who + " (" + target + ")");
+            }
+            return;
+        }
+        stopWalk(); // close enough: no need to finish the walk
         if (!api.player.isMoving() && !api.walker.isWalking() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
             lastClickTick = tick;
-            // Find the expert by id straight-line, not only the "nearest reachable" one, and click
-            // the NPC itself.
-            NPC npc = api.npcs.search().withId(npcId).nearest().orElse(null);
-            if (npc == null) {
-                log.accept("Decant at " + who + ": not in the scene");
-                return;
-            }
             boolean sent = api.npcs.interact(npc, "Decant");
-            String walk = "";
-            if (!sent) {
-                // Stand where he can be talked to: across his counter, else a free tile beside him.
-                WorldPoint at = npc.getWorldLocation();
-                WorldPoint target = Reachability.counterTile(npc);
-                if (target == null && at != null) {
-                    target = Reachability.nearestTile(t -> t.getPlane() == at.getPlane()
-                            && !t.equals(at) && t.distanceTo(at) <= 1);
-                }
-                if (target != null) {
-                    walkTarget = target;
-                    api.walker.walkTo(target);
-                    walk = "walking to " + target;
-                } else {
-                    walk = "no tile to stand on near " + at;
-                }
-            }
-            log.accept("Decant at " + who + (sent ? "" : " (click not sent; " + walk + ")"));
+            log.accept("Decant at " + who + (sent ? "" : " (click not sent)"));
         }
+    }
+
+    /** A tile beside the NPC to stand on: across his counter, else a free tile next to him. */
+    private WorldPoint standTile(NPC npc) {
+        WorldPoint at = npc.getWorldLocation();
+        WorldPoint counter = Reachability.counterTile(npc);
+        if (counter != null) {
+            return counter;
+        }
+        return Reachability.nearestTile(t -> t.getPlane() == at.getPlane() && !t.equals(at) && t.distanceTo(at) <= 1);
     }
 
     private void stopWalk() {

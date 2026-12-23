@@ -74,6 +74,7 @@ public class Main extends Script {
     private boolean decanterWasActive;
     /** Items already taken to a decanter (or found not to need it): sold as they are now. */
     private final Set<Integer> decantDone = new HashSet<>();
+    private final Set<Integer> jewelleryBanked = new HashSet<>();
     private boolean layoutReported;
     private String step = "start";
     private WorldPoint geTile;
@@ -600,6 +601,9 @@ public class Main extends Script {
         for (int id : carriedSellables()) {
             if (decanter.isCandidate(id)) {
                 decantDone.add(id);
+                if (Boolean.FALSE.equals(Decanter.jewellerySold(cleanName(itemManager.getItemComposition(id).getName())))) {
+                    depositedJunk = false; // leftover partly charged jewellery: bank it next visit
+                }
             }
         }
     }
@@ -715,6 +719,15 @@ public class Main extends Script {
             return false;
         }
         if (isKept(itemName)) {
+            return false;
+        }
+        // Charged jewellery: only the listed versions sell. A partly charged piece of a listed kind
+        // is still taken out for Murky Matt; whatever he leaves of it goes back to the bank.
+        Boolean jewellery = Decanter.jewellerySold(itemName);
+        if (Boolean.FALSE.equals(jewellery) && !needsDecant(id)) {
+            if (jewelleryBanked.add(id)) {
+                say("Leaving {} in the bank: only full or listed jewellery charges are sold", itemName);
+            }
             return false;
         }
         int maxValue = config.maxValue();

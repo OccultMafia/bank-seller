@@ -59,6 +59,10 @@ public class Decanter {
 
     private static final int NEAR_NPC = 2;
 
+    /** The experts' "you have nothing for me" replies. */
+    private static final Pattern NOTHING_TO_DO = Pattern.compile(
+            "(?i)nothing (that )?I can (combine|decant)|(don't|do not) have anything (to|I can) (decant|combine)|nothing to (decant|combine)");
+
     /** Where the experts stand in the GE (seen in the scene). */
     private static final WorldPoint BOB_TILE = new WorldPoint(3156, 3481, 0);
     private static final WorldPoint MATT_TILE = new WorldPoint(3173, 3481, 0);
@@ -88,6 +92,8 @@ public class Decanter {
     private String lastScreen = "";
     private String invBefore = "";
     private boolean decantLayoutLogged;
+    private boolean bobDone;   // Bob said there's nothing to decant: skip him for the rest of the run
+    private boolean mattDone;  // likewise Murky Matt
     private int decantClicks;
     private WorldPoint walkTarget;
 
@@ -100,7 +106,8 @@ public class Decanter {
 
     /** Whether the item (unnoted id) should be decanted before it's sold. */
     public boolean isCandidate(int id) {
-        return kindOf(id) != null;
+        Kind kind = kindOf(id);
+        return kind == Kind.POTION ? !bobDone : kind == Kind.JEWELLERY && !mattDone;
     }
 
     private Kind kindOf(int id) {
@@ -267,6 +274,23 @@ public class Decanter {
             stopWalk();
             sawDialogue = true;
             logScreen();
+            String text = api.dialogue.getText();
+            if (text != null && NOTHING_TO_DO.matcher(text.replaceAll("<[^>]*>", " ")).find()) {
+                // "Arrr, ye've got nothing that I can combine." Nothing more to do here: close the
+                // chat and move on. What's left is sold or banked as it is (Main.markDecanted).
+                String who = step == Step.BOB ? "Bob Barter" : "Murky Matt";
+                log.accept(who + " has nothing to decant for us; not asking him again this run");
+                if (step == Step.BOB) {
+                    bobDone = true;
+                } else {
+                    mattDone = true;
+                }
+                if (api.dialogue.canContinue()) {
+                    api.dialogue.continueDialogue();
+                }
+                next(tick);
+                return;
+            }
             if (step == Step.BOB) {
                 api.dialogue.handle("4-dose", "4 dose", "four", "(4)", "4");
             } else {
@@ -476,6 +500,9 @@ public class Decanter {
     }
 
     private boolean carries(Kind kind) {
+        if (kind == Kind.POTION ? bobDone : mattDone) {
+            return false;
+        }
         ItemContainer inv = client.getItemContainer(InventoryID.INV);
         if (inv == null) {
             return false;

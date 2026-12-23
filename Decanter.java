@@ -381,7 +381,7 @@ public class Decanter {
                 lastClickTick = tick;
                 walkTarget = home;
                 api.walker.walkTo(home);
-                log.accept(who + " not found in the scene (" + client.getNpcs().size()
+                log.accept(who + " not found in the scene (" + loadedNpcs()
                         + " NPCs loaded); walking to his spot " + home);
             }
             return;
@@ -412,12 +412,20 @@ public class Decanter {
         }
     }
 
+    private int loadedNpcs() {
+        int n = 0;
+        for (NPC ignored : client.getTopLevelWorldView().npcs()) {
+            n++;
+        }
+        return n;
+    }
+
     /** The nearest NPC with this id, or whose name starts with who (e.g. "Murky Matt (runes)"). */
     private NPC findExpert(int npcId, String who) {
         WorldPoint me = api.player.getWorldLocation();
         NPC best = null;
         int bestDist = Integer.MAX_VALUE;
-        for (NPC n : client.getNpcs()) {
+        for (NPC n : client.getTopLevelWorldView().npcs()) {
             if (n == null || n.getWorldLocation() == null) {
                 continue;
             }

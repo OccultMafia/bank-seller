@@ -59,6 +59,10 @@ public class Decanter {
 
     private static final int NEAR_NPC = 2;
 
+    /** Where the experts stand in the GE (seen in the scene). */
+    private static final WorldPoint BOB_TILE = new WorldPoint(3156, 3481, 0);
+    private static final WorldPoint MATT_TILE = new WorldPoint(3173, 3481, 0);
+
     private static final Pattern DOSE = Pattern.compile("^(.*?)\\s?\\((\\d)\\)$");
 
     private enum Kind { POTION, JEWELLERY }
@@ -284,13 +288,19 @@ public class Decanter {
             next(tick);
             return;
         }
-        // Find the expert by id straight-line, not only the "nearest reachable" one.
-        NPC npc = api.npcs.search().withId(npcId).nearest().orElse(null);
+        // Find the expert in the client's own NPC list, by id or by name: the PureApi id query
+        // came back empty for Murky Matt while he stood 9 tiles away.
+        NPC npc = findExpert(npcId, who);
         WorldPoint me = api.player.getWorldLocation();
         if (npc == null || npc.getWorldLocation() == null || me == null) {
-            if (tick - lastClickTick >= CLICK_RETRY_TICKS) {
+            // Not found: walk to where he stands; he shows up on the way.
+            WorldPoint home = step == Step.BOB ? BOB_TILE : MATT_TILE;
+            if (!api.walker.isWalking() && !api.player.isMoving() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
                 lastClickTick = tick;
-                log.accept("Decant at " + who + ": not in the scene");
+                walkTarget = home;
+                api.walker.walkTo(home);
+                log.accept(who + " not found in the scene (" + client.getNpcs().size()
+                        + " NPCs loaded); walking to his spot " + home);
             }
             return;
         }
@@ -318,6 +328,28 @@ public class Decanter {
             boolean sent = api.npcs.interact(npc, "Decant");
             log.accept("Decant at " + who + (sent ? "" : " (click not sent)"));
         }
+    }
+
+    /** The nearest NPC with this id, or whose name starts with who (e.g. "Murky Matt (runes)"). */
+    private NPC findExpert(int npcId, String who) {
+        WorldPoint me = api.player.getWorldLocation();
+        NPC best = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (NPC n : client.getNpcs()) {
+            if (n == null || n.getWorldLocation() == null) {
+                continue;
+            }
+            String name = n.getName() == null ? "" : n.getName().replaceAll("<[^>]*>", "");
+            if (n.getId() != npcId && !name.startsWith(who)) {
+                continue;
+            }
+            int d = me == null ? 0 : me.distanceTo(n.getWorldLocation());
+            if (d < bestDist) {
+                best = n;
+                bestDist = d;
+            }
+        }
+        return best;
     }
 
     /** A tile beside the NPC to stand on: across his counter, else a free tile next to him. */

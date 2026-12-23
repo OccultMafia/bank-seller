@@ -188,10 +188,15 @@ public class GeSeller {
                     api.widgets.interact(button, firstAction(button));
                     return true;
                 }
+                int now = offerPrice();
                 // A cheap item can already sit at the 1 coin minimum: -99% can't lower it further.
-                if (offerPrice() != priceBefore || offerPrice() == 1) {
+                if (now != priceBefore || now == 1) {
                     go(Step.CONFIRM, tick);
-                } else if (waited > STEP_TIMEOUT_TICKS) {
+                } else if (waited == 3 || waited == 5) {
+                    // The click was dropped or landed before the screen took input: once more.
+                    log.accept("Price still " + now + " for " + itemName + ", clicking -" + PERCENT + "% again");
+                    api.widgets.interact(button, firstAction(button));
+                } else if (waited > STEP_TIMEOUT_TICKS + 2) {
                     // One item's price not moving doesn't mean the button is broken: fail this sale
                     // only (it counts as a try) and keep the -99% route for the rest.
                     return fail("clicking -" + PERCENT + "% didn't change the price (" + priceBefore + " coins)");
@@ -207,7 +212,10 @@ public class GeSeller {
             case WAIT_CLOSE:
                 if (!api.ge.isSetupOpen()) {
                     step = null;
-                } else if (waited > STEP_TIMEOUT_TICKS) {
+                } else if (waited == 3 || waited == 6) {
+                    log.accept("Offer screen for " + itemName + " still open, clicking Confirm again");
+                    api.ge.confirm();
+                } else if (waited > STEP_TIMEOUT_TICKS + 3) {
                     return fail("the offer screen didn't close after Confirm");
                 }
                 return true;

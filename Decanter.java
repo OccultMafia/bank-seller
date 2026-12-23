@@ -1,7 +1,10 @@
 import net.runelite.api.Client;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.NPC;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.client.game.ItemManager;
 import net.runelite.http.api.item.ItemPrice;
@@ -61,6 +64,8 @@ public class Decanter {
     private boolean sawDialogue;
     private String lastScreen = "";
     private String invBefore = "";
+    private boolean decantLayoutLogged;
+    private int decantClicks;
 
     public Decanter(Api api, Client client, ItemManager itemManager, Consumer<String> log) {
         this.api = api;
@@ -137,25 +142,38 @@ public class Decanter {
         }
 
         // Bob's "Decant all potions to:" box (interface 582): pick 4 doses.
-        net.runelite.api.widgets.Widget four = client.getWidget(net.runelite.api.gameval.InterfaceID.Decant.DECANT_4);
+        Widget four = client.getWidget(InterfaceID.Decant.DECANT_4);
         if (four != null && !four.isHidden()) {
             sawDialogue = true;
-            if (tick - lastClickTick >= 2) {
-                String[] actions = four.getActions();
+            if (!decantLayoutLogged) {
+                decantLayoutLogged = true;
+                log.accept("Decant box layout: " + layout(client.getWidget(InterfaceID.Decant.UNIVERSE)));
+            }
+            if (tick - lastClickTick >= 3) {
+                // DECANT_4 itself has no actions: the clickable op sits on it or one of its children.
+                Widget target = null;
                 String action = null;
-                if (actions != null) {
-                    for (String a : actions) {
-                        if (a != null && !a.isEmpty()) {
-                            action = a;
-                            break;
-                        }
+                for (Widget w : descendants(four)) {
+                    String a = firstAction(w);
+                    if (a != null && !w.isHidden()) {
+                        target = w;
+                        action = a;
+                        break;
                     }
                 }
-                boolean sent = action != null
-                        ? api.widgets.interact(four, action)
-                        : api.widgets.clickButton(net.runelite.api.gameval.InterfaceID.Decant.DECANT_4);
-                log.accept("Decant box: clicked 4 doses (" + (action != null ? "action '" + action + "'" : "button")
-                        + (sent ? "" : ", not sent") + ")");
+                boolean sent;
+                String how;
+                if (target != null && decantClicks < 3) {
+                    sent = api.widgets.interact(target, action);
+                    how = "action '" + action + "' on " + (target.getId() & 0xFFFF) + "[" + target.getIndex() + "]";
+                } else {
+                    // No op found (or clicks didn't take): the box's number-key shortcut.
+                    api.keyboard.type("4");
+                    sent = true;
+                    how = "key 4";
+                }
+                decantClicks++;
+                log.accept("Decant box: 4 doses via " + how + (sent ? "" : " (not sent)"));
                 lastClickTick = tick;
             }
             return;
@@ -207,9 +225,20 @@ public class Decanter {
             return;
         }
         if (!api.player.isMoving() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
-            boolean sent = api.npcs.interact(npcId, "Decant");
             lastClickTick = tick;
-            log.accept("Decant at " + who + (sent ? "" : " (click not sent)"));
+            // The experts stand behind the GE counter: find them by id straight-line, not only
+            // the "nearest reachable" one, and click the NPC itself.
+            NPC npc = api.npcs.search().withId(npcId).nearest().orElse(null);
+            if (npc == null) {
+                log.accept("Decant at " + who + ": not in the scene");
+                return;
+            }
+            boolean sent = api.npcs.interact(npc, "Decant");
+            if (!sent && npc.getWorldLocation() != null) {
+                api.walker.walkTo(npc.getWorldLocation());
+            }
+            log.accept("Decant at " + who + (sent ? "" : " (click not sent; walking to "
+                    + npc.getWorldLocation() + ", walker " + api.walker.getState() + ")"));
         }
     }
 
@@ -227,6 +256,7 @@ public class Decanter {
         lastClickTick = -100;
         lastChangeTick = tick;
         sawDialogue = false;
+        decantClicks = 0;
         invBefore = inventoryKey();
     }
 
@@ -243,6 +273,69 @@ public class Decanter {
             }
         }
         return names;
+    }
+
+    private static String firstAction(Widget w) {
+        if (w.getActions() == null) {
+            return null;
+        }
+        for (String a : w.getActions()) {
+            if (a != null && !a.isEmpty()) {
+                return a;
+            }
+        }
+        return null;
+    }
+
+    /** Every widget under root with text or actions, as "child[index] 'text' {actions}". */
+    private static String layout(Widget root) {
+        StringBuilder sb = new StringBuilder();
+        for (Widget w : descendants(root)) {
+            String t = w.getText();
+            String a = firstAction(w);
+            if ((t == null || t.isBlank()) && a == null && w.getName() == null) {
+                continue;
+            }
+            sb.append(w.getId() & 0xFFFF).append('[').append(w.getIndex()).append(']');
+            if (w.getName() != null && !w.getName().isBlank()) {
+                sb.append(" name='").append(w.getName()).append('\'');
+            }
+            if (t != null && !t.isBlank()) {
+                sb.append(" '").append(t).append('\'');
+            }
+            if (w.getActions() != null) {
+                sb.append(" {");
+                for (String x : w.getActions()) {
+                    if (x != null && !x.isEmpty()) {
+                        sb.append(x).append(';');
+                    }
+                }
+                sb.append('}');
+            }
+            sb.append(" | ");
+        }
+        return sb.toString();
+    }
+
+    /** root and everything under it (static, dynamic and nested children). */
+    private static List<Widget> descendants(Widget root) {
+        List<Widget> out = new java.util.ArrayList<>();
+        collect(root, out, 0);
+        return out;
+    }
+
+    private static void collect(Widget w, List<Widget> out, int depth) {
+        if (w == null || depth > 6) {
+            return;
+        }
+        out.add(w);
+        for (Widget[] group : new Widget[][] {w.getStaticChildren(), w.getDynamicChildren(), w.getNestedChildren()}) {
+            if (group != null) {
+                for (Widget c : group) {
+                    collect(c, out, depth + 1);
+                }
+            }
+        }
     }
 
     private void logScreen() {

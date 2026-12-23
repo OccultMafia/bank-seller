@@ -75,6 +75,7 @@ public class Main extends Script {
     /** Items already taken to a decanter (or found not to need it): sold as they are now. */
     private final Set<Integer> decantDone = new HashSet<>();
     private final Set<Integer> jewelleryBanked = new HashSet<>();
+    private final Set<Integer> droppedIds = new HashSet<>();
     private boolean layoutReported;
     private String step = "start";
     private WorldPoint geTile;
@@ -93,6 +94,8 @@ public class Main extends Script {
     private int pendingSaleId = -1;  // unnoted id of the last sellAll submitted
     private int pendingSaleTick;
     private int sold;
+    private int dropped;             // cheap stacks dropped instead of sold
+    private int lastDropTick = -100;
 
     @Override
     public void onStart() {
@@ -112,8 +115,9 @@ public class Main extends Script {
                         "bankChecked", bankChecked,
                         "wornBlocked", wornBlocked,
                         "offersPlaced", sold));
-        say("Started. Keep list: '{}', max value: {}, stuck minutes: {}",
-                config.keepItems(), config.maxValue(), config.stuckMinutes());
+        say("Started. Keep list: '{}', max value: {}, stuck minutes: {}, drop stacks under: {}",
+                config.keepItems(), config.maxValue(), config.stuckMinutes(),
+                config.dropCheap() ? config.dropBelow() + "gp" : "off");
     }
 
     @Override
@@ -388,6 +392,35 @@ public class Main extends Script {
             }
         }
 
+        // ---- Drop stacks too cheap to be worth a GE slot (setting) ----
+        List<Integer> cheap = cheapCarried(toList);
+        if (!cheap.isEmpty()) {
+            if (api.ge.isOpen()) {
+                api.ge.close();
+                return;
+            }
+            setStatus("Dropping cheap items");
+            if (tick - lastDropTick >= 3 && !api.player.isMoving()) {
+                List<Integer> ids = new ArrayList<>();
+                for (int id : cheap) {
+                    say("Dropping {} x{} (worth {}gp, under {}gp)", name(id), carriedQuantity(id),
+                            stackValue(id), config.dropBelow());
+                    ids.add(id);
+                    int noted = itemManager.getItemComposition(id).getLinkedNoteId();
+                    if (noted > 0) {
+                        ids.add(noted);
+                    }
+                    if (droppedIds.add(id)) {
+                        dropped++;
+                    }
+                }
+                api.inventory.dropAll(ids.stream().mapToInt(Integer::intValue).toArray());
+                lastDropTick = tick;
+                bridge.progress();
+            }
+            return;
+        }
+
         // ---- Sell what we carry ----
         if (!toList.isEmpty() && freeGe > 0) {
             if (!openGe()) {
@@ -449,7 +482,7 @@ public class Main extends Script {
         if (decanter != null) {
             decanter.cancel();
         }
-        say("Stopped. Offers placed: {}, items skipped: {}", sold, skipped.size());
+        say("Stopped. Offers placed: {}, stacks dropped: {}, items skipped: {}", sold, dropped, skipped.size());
         if (bridge != null) {
             bridge.close();
         }
@@ -458,8 +491,8 @@ public class Main extends Script {
     // ------------------------------------------------------------------------------------------
 
     private void finish() {
-        say("Bank cleaned: no tradeable items left to sell. Offers placed: {}. Skipped: {}",
-                sold, describe(skipped));
+        say("Bank cleaned: no tradeable items left to sell. Offers placed: {}. Stacks dropped: {}. Skipped: {}",
+                sold, dropped, describe(skipped));
         setStatus("Done");
         api.bank.close();
         stop();
@@ -581,6 +614,40 @@ public class Main extends Script {
             }
             return false;
         });
+    }
+
+    /** Carried sellables (not already being offered) whose whole stack is under the drop value. */
+    private List<Integer> cheapCarried(List<Integer> toList) {
+        List<Integer> cheap = new ArrayList<>();
+        if (!config.dropCheap() || config.dropBelow() <= 0) {
+            return cheap;
+        }
+        for (int id : toList) {
+            if (!needsDecant(id) && stackValue(id) < config.dropBelow()) {
+                cheap.add(id);
+            }
+        }
+        return cheap;
+    }
+
+    private long stackValue(int id) {
+        return (long) itemManager.getItemPrice(id) * carriedQuantity(id);
+    }
+
+    /** How many of the item (unnoted id) are carried, noted and unnoted together. */
+    private long carriedQuantity(int id) {
+        ItemContainer inv = client.getItemContainer(InventoryID.INV);
+        if (inv == null) {
+            return 0;
+        }
+        int noted = itemManager.getItemComposition(id).getLinkedNoteId();
+        long n = 0;
+        for (Item item : inv.getItems()) {
+            if (item.getId() == id || (noted > 0 && item.getId() == noted)) {
+                n += item.getQuantity();
+            }
+        }
+        return n;
     }
 
     /** Carried items that still need a decanter. */

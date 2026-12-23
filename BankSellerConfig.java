@@ -1,6 +1,7 @@
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import org.pureapps.api.ui.plugins.ShowIf;
 
 @ConfigGroup("bankseller")
 public interface BankSellerConfig extends Config {
@@ -30,5 +31,24 @@ public interface BankSellerConfig extends Config {
             position = 2)
     default int stuckMinutes() {
         return 3;
+    }
+
+    @ConfigItem(
+            keyName = "dropCheap",
+            name = "Drop cheap items",
+            description = "Drop items instead of selling them when the whole stack carried is worth less than the value below (GE price).",
+            position = 3)
+    default boolean dropCheap() {
+        return false;
+    }
+
+    @ShowIf(key = "dropCheap", value = "true")
+    @ConfigItem(
+            keyName = "dropBelow",
+            name = "Drop stacks worth under (gp)",
+            description = "A carried stack (noted and unnoted together) worth less than this in total is dropped, not sold.",
+            position = 4)
+    default int dropBelow() {
+        return 1000;
     }
 }

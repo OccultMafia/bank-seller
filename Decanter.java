@@ -4,7 +4,9 @@ import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.widgets.Widget;
+import org.pureapps.api.util.Reachability;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.client.game.ItemManager;
 import net.runelite.http.api.item.ItemPrice;
@@ -66,6 +68,7 @@ public class Decanter {
     private String invBefore = "";
     private boolean decantLayoutLogged;
     private int decantClicks;
+    private WorldPoint walkTarget;
 
     public Decanter(Api api, Client client, ItemManager itemManager, Consumer<String> log) {
         this.api = api;
@@ -127,6 +130,7 @@ public class Decanter {
     }
 
     public void cancel() {
+        stopWalk();
         step = null;
     }
 
@@ -144,10 +148,22 @@ public class Decanter {
         // Bob's "Decant all potions to:" box (interface 582): pick 4 doses.
         Widget four = client.getWidget(InterfaceID.Decant.DECANT_4);
         if (four != null && !four.isHidden()) {
+            stopWalk();
             sawDialogue = true;
             if (!decantLayoutLogged) {
                 decantLayoutLogged = true;
                 log.accept("Decant box layout: " + layout(client.getWidget(InterfaceID.Decant.UNIVERSE)));
+            }
+            if (decantClicks >= 6) {
+                // Neither the op nor the key took: close the box and sell the potions as they are.
+                Widget close = client.getWidget(InterfaceID.Decant.CLOSE_BUTTON);
+                String closeAction = close == null ? null : firstAction(close);
+                if (closeAction != null) {
+                    api.widgets.interact(close, closeAction);
+                }
+                log.accept("Decant box: 4 doses never took after " + decantClicks + " tries, closing it and moving on");
+                next(tick);
+                return;
             }
             if (tick - lastClickTick >= 3) {
                 // DECANT_4 itself has no actions: the clickable op sits on it or one of its children.
@@ -181,6 +197,7 @@ public class Decanter {
 
         // Other dose choices may use the skill-multi box.
         if (api.widgets.isSkillMultiOpen()) {
+            stopWalk();
             sawDialogue = true;
             List<String> options = multiOptions();
             String screen = "choice box options=" + options;
@@ -201,6 +218,7 @@ public class Decanter {
         }
 
         if (api.dialogue.isOpen()) {
+            stopWalk();
             sawDialogue = true;
             logScreen();
             if (step == Step.BOB) {
@@ -224,25 +242,49 @@ public class Decanter {
             next(tick);
             return;
         }
-        if (!api.player.isMoving() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
+        if (walkTarget != null && api.walker.isAt(walkTarget)) {
+            stopWalk();
+        }
+        if (!api.player.isMoving() && !api.walker.isWalking() && tick - lastClickTick >= CLICK_RETRY_TICKS) {
             lastClickTick = tick;
-            // The experts stand behind the GE counter: find them by id straight-line, not only
-            // the "nearest reachable" one, and click the NPC itself.
+            // Find the expert by id straight-line, not only the "nearest reachable" one, and click
+            // the NPC itself.
             NPC npc = api.npcs.search().withId(npcId).nearest().orElse(null);
             if (npc == null) {
                 log.accept("Decant at " + who + ": not in the scene");
                 return;
             }
             boolean sent = api.npcs.interact(npc, "Decant");
-            if (!sent && npc.getWorldLocation() != null) {
-                api.walker.walkTo(npc.getWorldLocation());
+            String walk = "";
+            if (!sent) {
+                // Stand where he can be talked to: across his counter, else a free tile beside him.
+                WorldPoint at = npc.getWorldLocation();
+                WorldPoint target = Reachability.counterTile(npc);
+                if (target == null && at != null) {
+                    target = Reachability.nearestTile(t -> t.getPlane() == at.getPlane()
+                            && !t.equals(at) && t.distanceTo(at) <= 1);
+                }
+                if (target != null) {
+                    walkTarget = target;
+                    api.walker.walkTo(target);
+                    walk = "walking to " + target;
+                } else {
+                    walk = "no tile to stand on near " + at;
+                }
             }
-            log.accept("Decant at " + who + (sent ? "" : " (click not sent; walking to "
-                    + npc.getWorldLocation() + ", walker " + api.walker.getState() + ")"));
+            log.accept("Decant at " + who + (sent ? "" : " (click not sent; " + walk + ")"));
+        }
+    }
+
+    private void stopWalk() {
+        if (walkTarget != null) {
+            api.walker.cancel();
+            walkTarget = null;
         }
     }
 
     private void next(int tick) {
+        stopWalk();
         if (step == Step.BOB && carries(Kind.JEWELLERY)) {
             go(Step.MATT, tick);
         } else {

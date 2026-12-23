@@ -90,7 +90,9 @@ public class GeSeller {
         }
         if (api.ge.isPriceWarningOpen()) {
             api.ge.acceptPriceWarning();
-            go(Step.WAIT_CLOSE, tick);
+            if (step != Step.WAIT_CLOSE) {
+                go(Step.WAIT_CLOSE, tick); // already waiting: keep the clock, so the timeout still ends it
+            }
             return true;
         }
         int waited = tick - stepTick;
